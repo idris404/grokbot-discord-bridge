@@ -200,6 +200,12 @@ Supported images are PNG, JPEG, GIF and WebP with matching signatures. Text-like
 
 When Discord sets the voice message flag (bit 13), the attachment and its history marker include `isVoiceMessage: true` and, when available, `durationSecs` in seconds. Uploading an ordinary audio file does not set this marker. Existing authorization, trigger rules and attachment limits apply. The bridge provides no transcription or audio replies. The attachment reader supports images and text only. Routine-side transcription remains unverified. If the routine cannot understand a recording, it should ask for typed input.
 
+### Editing and deleting bot messages
+
+`discord_edit_message` and `discord_delete_message` use the same destination checks as `discord_reply`. Supply the exact bot message ID, channel ID and matching conversation key. Role-restricted channels require the key. The bridge fetches the message again and verifies the connected Discord account ID before each operation. It rejects webhooks, system messages, other authors and unavailable messages. Several routines can share a Discord account, so the authorship check applies across those routines.
+
+Edits replace the text of one message (up to 2,000 UTF-16 code units) with mentions suppressed. Deletion is permanent. No automatic placeholder mode is enabled. Prompt v3 limits deletion to explicit requests or removing the bot's own placeholder. Refresh the connector tool list before using the updated prompt.
+
 ### Routine prompt v3
 
 The setup wizard returns this prompt as `routinePrompt`. To upgrade an existing routine, first update the bridge and refresh the MCP tool list. Replace the saved prompt manually. The bridge cannot update a hosted routine.
@@ -257,6 +263,17 @@ more naturally. Send them as a single content array, for example
 ["Friday works for me.", "Does 8 PM suit everyone?"]. Only the first
 bubble carries the reply reference. If delivery fails, report the failure
 in the routine result. Do not replay a possibly delivered list.
+
+Use discord_edit_message to correct your own mistake or replace your own
+progress message. Use discord_delete_message only when explicitly asked
+to remove your own message or to clear your own placeholder. Keep the same
+channelId and conversationKey. Verify the exact bot messageId from history
+before acting. Never guess an ID or use the user's reply target. For edits
+include the complete corrected content. If the target is unclear, ask.
+
+When a useful image or file would help, call discord_send_file with the
+same channelId and conversationKey, filename, base64 and an optional caption.
+Never send audio replies.
 
 When an emoji would add something useful, call discord_react with the same
 channelId and conversationKey, messageId = conversation.target.replyToMessageId

@@ -6,7 +6,7 @@ export interface BotRouting {
   defaultBotId?: string;
 }
 
-export function resolveBotRoute(routing: BotRouting, message: InboundMessage): string | undefined {
+export function resolveBotRoute(routing: BotRouting, message: Pick<InboundMessage, "location" | "roleIds">): string | undefined {
   const channelId = routingChannelId(message.location);
   if (Object.hasOwn(routing.channels, channelId)) return routing.channels[channelId];
 

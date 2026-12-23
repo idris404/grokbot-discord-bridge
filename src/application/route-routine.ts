@@ -10,7 +10,7 @@ export class MultiBotRoutingUseCase {
     this.botIds = new Set(botIds);
   }
 
-  execute(message: InboundMessage, explicitBotId?: string): string | undefined {
+  execute(message: Pick<InboundMessage, "location" | "roleIds">, explicitBotId?: string): string | undefined {
     const id = explicitBotId ?? resolveBotRoute(this.routing, message);
     return id !== undefined && this.botIds.has(id) ? id : undefined;
   }

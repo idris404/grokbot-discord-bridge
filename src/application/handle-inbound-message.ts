@@ -1,5 +1,6 @@
 import {
   isAllowed,
+  conversationKeyFor,
   type Allowlist,
   type ChatMessage,
   type InboundMessage,
@@ -15,6 +16,7 @@ export class HandleInboundMessageUseCase {
     private readonly clock: ClockPort,
     private readonly settings: { allowlist: Allowlist; historyLimit: number },
     private readonly routing: MultiBotRoutingUseCase,
+    private readonly newConversationId: () => string,
   ) {}
 
   async execute(message: InboundMessage, explicitBotId?: string): Promise<"ignored" | "dispatched" | "rate-limited"> {
@@ -27,7 +29,7 @@ export class HandleInboundMessageUseCase {
     if (!botId) return "ignored";
 
     const receivedAt = this.clock.now();
-    const key = JSON.stringify([location.channelId, message.authorId, botId]);
+    const key = conversationKeyFor(location, message.authorId, botId);
     let history: readonly ChatMessage[] = [];
     if (location.kind === "guild") {
       await this.chat.triggerTyping(location);
@@ -38,12 +40,18 @@ export class HandleInboundMessageUseCase {
       }
     }
 
-    const conversation = await this.conversations.getOrCreate(key, async () => ({
+    const existing = await this.conversations.findByTarget(location.channelId, message.authorId, botId);
+    const conversation = existing ?? await this.conversations.getOrCreate(key, async () => ({
       key,
+      conversationId: this.newConversationId(),
       botId,
       userId: message.authorId,
       target: location.kind === "guild" ? await this.chat.getOrCreateThread(message) : location,
     }));
+    if (conversation.historySince !== undefined) {
+      const historySince = conversation.historySince;
+      history = history.filter((entry) => entry.createdAt > historySince);
+    }
 
     try {
       await this.gateway.dispatch({ conversation, message, history, receivedAt });

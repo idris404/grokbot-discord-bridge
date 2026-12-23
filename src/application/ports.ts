@@ -24,6 +24,8 @@ export interface AgentGatewayPort {
 
 export interface ConversationRepositoryPort {
   find(key: string): Promise<Conversation | undefined>;
+  findByTarget(channelId: string, userId: string, botId: string): Promise<Conversation | undefined>;
+  rotate(key: string, conversationId: string, at: number): Promise<boolean>;
   getOrCreate(key: string, create: () => Promise<Conversation>): Promise<Conversation>;
 }
 

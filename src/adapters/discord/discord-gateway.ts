@@ -1,8 +1,8 @@
 import {
-  ChannelType, Client, Events, GatewayIntentBits, Partials,
-  type Channel, type Message,
+  ApplicationIntegrationType, ChannelType, Client, Events, GatewayIntentBits, InteractionContextType,
+  MessageFlags, Partials, type Channel, type ChatInputCommandInteraction, type Message,
 } from "discord.js";
-import type { ChatPlatformPort } from "../../application/index.js";
+import type { ChatPlatformPort, RotateConversationInput, RotationResult } from "../../application/index.js";
 import { chunkMessage, type ChatLocation, type ChatMessage, type InboundMessage } from "../../domain/index.js";
 
 function locationOf(channel: Channel): ChatLocation | undefined {
@@ -28,6 +28,12 @@ function toChatMessage(message: Message): ChatMessage {
   };
 }
 
+const rotationFeedback: Record<RotationResult, string> = {
+  rotated: "Started a new Grok conversation.",
+  "no-conversation": "No active conversation here. Send the bot a message first.",
+  denied: "This conversation is not allowed.",
+};
+
 export class DiscordGateway implements ChatPlatformPort {
   private readonly client = new Client({
     intents: [
@@ -44,6 +50,7 @@ export class DiscordGateway implements ChatPlatformPort {
     token: string,
     handleMessage: (message: InboundMessage) => Promise<unknown>,
     onError: () => void,
+    rotateConversation: (input: RotateConversationInput) => Promise<RotationResult>,
   ): Promise<void> {
     this.client.on(Events.Error, onError);
     this.client.on(Events.MessageCreate, (message) => {
@@ -61,13 +68,44 @@ export class DiscordGateway implements ChatPlatformPort {
         fromBot: message.author.bot || message.system || message.webhookId !== null,
       }).catch(onError);
     });
+    this.client.on(Events.InteractionCreate, (interaction) => {
+      if (!interaction.isChatInputCommand() || interaction.commandName !== "new") return;
+      void this.handleNewCommand(interaction, rotateConversation).catch(onError);
+    });
     try {
       await this.client.login(token);
       if (!this.client.isReady()) await new Promise<void>((resolve) => this.client.once(Events.ClientReady, () => resolve()));
+      const application = this.client.application;
+      if (!application) throw new Error("Discord application is unavailable");
+      await application.commands.create({
+        name: "new",
+        description: "Start a new Grok conversation",
+        integrationTypes: [ApplicationIntegrationType.GuildInstall],
+        contexts: [InteractionContextType.Guild, InteractionContextType.BotDM],
+      });
     } catch (error) {
       this.close();
       throw error;
     }
+  }
+
+  private async handleNewCommand(
+    interaction: ChatInputCommandInteraction,
+    rotateConversation: (input: RotateConversationInput) => Promise<RotationResult>,
+  ): Promise<void> {
+    await interaction.deferReply(interaction.inGuild() ? { flags: MessageFlags.Ephemeral } : {});
+    let result: RotationResult;
+    try {
+      const channel = interaction.channel ?? await this.client.channels.fetch(interaction.channelId);
+      const location = channel ? locationOf(channel) : undefined;
+      const member = interaction.member;
+      const roleIds = member ? (Array.isArray(member.roles) ? member.roles : [...member.roles.cache.keys()]) : [];
+      result = location ? await rotateConversation({ location, userId: interaction.user.id, roleIds }) : "denied";
+    } catch (error) {
+      await interaction.editReply("Could not start a new conversation.");
+      throw error;
+    }
+    await interaction.editReply(rotationFeedback[result]);
   }
 
   close(): void {

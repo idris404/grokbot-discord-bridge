@@ -52,7 +52,7 @@ describe("outbound use cases", () => {
   it("uses a bound conversation and current Discord roles for role-restricted channels", async () => {
     const { chat, conversations, authorize } = setup();
     const target = { kind: "guild", channelId: "channel", guildId: "guild" } as const;
-    await conversations.getOrCreate("known", async () => ({ key: "known", botId: "bot", userId: "user", target }));
+    await conversations.getOrCreate("known", async () => ({ key: "known", conversationId: "test-conversation-id", botId: "bot", userId: "user", target }));
     const typing = new TriggerTypingUseCase(chat, authorize);
 
     chat.memberRoles.set(JSON.stringify(["guild", "user"]), ["member"]);

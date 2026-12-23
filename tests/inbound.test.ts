@@ -17,11 +17,12 @@ const guildMessage: InboundMessage = {
 
 function setup() {
   const chat = new FakeChatPlatform();
+  const conversations = new InMemoryConversationRepository();
   const dispatched: Parameters<AgentGatewayPort["dispatch"]>[0][] = [];
   const useCase = new HandleInboundMessageUseCase(
     chat,
     { dispatch: async (request) => { dispatched.push(request); } },
-    new InMemoryConversationRepository(),
+    conversations,
     { now: () => 10 },
     {
       allowlist: { dmUserIds: ["user"], guilds: { guild: { channelIds: ["channel"], roleIds: ["member"] } } },
@@ -31,8 +32,9 @@ function setup() {
       { channels: { channel: "channel-bot" }, roles: { member: "role-bot" }, defaultBotId: "default" },
       ["channel-bot", "role-bot", "default"],
     ),
+    () => "test-conversation-id",
   );
-  return { chat, dispatched, useCase };
+  return { chat, conversations, dispatched, useCase };
 }
 
 describe("HandleInboundMessageUseCase", () => {
@@ -76,6 +78,24 @@ describe("HandleInboundMessageUseCase", () => {
 
     expect(await useCase.execute(guildMessage, "role-bot")).toBe("dispatched");
     expect(dispatched[0].conversation.botId).toBe("role-bot");
+  });
+
+  it("reuses the rotated mapping from its thread and omits history from before the reset", async () => {
+    const { chat, conversations, dispatched, useCase } = setup();
+    await useCase.execute(guildMessage);
+    const original = dispatched[0].conversation;
+    await conversations.rotate(original.key, "rotated-id", 10);
+
+    const earlier = { id: "old", authorId: "user", content: "old history", createdAt: 9 };
+    const later = { id: "recent", authorId: "user", content: "recent history", createdAt: 11 };
+    chat.history = [earlier, later];
+    await useCase.execute({ ...guildMessage, id: "follow-up", location: original.target, createdAt: 12 });
+
+    expect(dispatched[1]).toMatchObject({
+      conversation: { ...original, conversationId: "rotated-id", historySince: 10 },
+      history: [later],
+    });
+    expect(chat.calls.filter(({ action }) => action === "thread")).toHaveLength(1);
   });
 
   it("dispatches allowed DMs through the default route without collecting context", async () => {

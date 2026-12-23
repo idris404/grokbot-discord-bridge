@@ -10,7 +10,7 @@ const message: InboundMessage = {
 function request(botId: string, channelId = "thread", userId = "u"): AgentDispatchRequest {
   return {
     message, history: [], receivedAt: 0,
-    conversation: { botId, userId, key: "key", target: { kind: "guild", guildId: "g", channelId } },
+    conversation: { botId, userId, key: "key", conversationId: "test-conversation-id", target: { kind: "guild", guildId: "g", channelId } },
   };
 }
 

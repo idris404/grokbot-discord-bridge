@@ -34,6 +34,14 @@ export class FakeChatPlatform implements ChatPlatformPort {
 
   attachment: AttachmentContent = { type: "text", text: "example" };
 
+  async editOwnMessage(location: ChatLocation, messageId: string, content: string): Promise<void> {
+    this.calls.push({ action: "edit", channelId: location.channelId, value: { messageId, content } });
+  }
+
+  async deleteOwnMessage(location: ChatLocation, messageId: string): Promise<void> {
+    this.calls.push({ action: "delete", channelId: location.channelId, value: { messageId } });
+  }
+
   async fetchAttachment(location: ChatLocation, messageId: string, attachmentId: string) {
     this.calls.push({ action: "fetch-attachment", channelId: location.channelId, value: { messageId, attachmentId } });
     return this.attachment;

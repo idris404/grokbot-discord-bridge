@@ -10,7 +10,7 @@ import { parseMcpEnv } from "../src/adapters/config/mcp-config.js";
 import { InMemoryConversationRepository } from "../src/adapters/in-memory/conversation-repository.js";
 import { createMcpApp } from "../src/adapters/mcp/http-server.js";
 import {
-  AddReactionUseCase, AuthorizeOutboundTarget, FetchAttachmentUseCase, FetchHistoryUseCase,
+  AddReactionUseCase, AuthorizeOutboundTarget, FetchAttachmentUseCase, FetchHistoryUseCase, ManageOwnMessageUseCase,
   SendFileUseCase, SendProactiveMessageUseCase, SendReplyUseCase, TriggerTypingUseCase,
 } from "../src/application/index.js";
 import { FakeChatPlatform } from "./fakes/chat-platform.js";
@@ -56,6 +56,7 @@ function testBridge() {
     reply: new SendReplyUseCase(chat, access),
     send: new SendProactiveMessageUseCase(chat, access),
     sendFile: new SendFileUseCase(chat, access),
+    ownMessage: new ManageOwnMessageUseCase(chat, access),
     fetchAttachment: new FetchAttachmentUseCase(chat, access),
     history: new FetchHistoryUseCase(chat, access),
     react: new AddReactionUseCase(chat, access),

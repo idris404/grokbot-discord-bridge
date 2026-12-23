@@ -8,7 +8,7 @@ import { InMemoryConversationRepository } from "../src/adapters/in-memory/conver
 import { createMcpApp } from "../src/adapters/mcp/http-server.js";
 import {
   AddReactionUseCase, ApproveDmPairingUseCase, AuthorizeOutboundTarget, dmPairingApprovalLockedMessage,
-  FetchAttachmentUseCase, FetchHistoryUseCase, SendFileUseCase, SendProactiveMessageUseCase, SendReplyUseCase, TriggerTypingUseCase,
+  MessageOwnershipError, FetchAttachmentUseCase, FetchHistoryUseCase, ManageOwnMessageUseCase, SendFileUseCase, SendProactiveMessageUseCase, SendReplyUseCase, TriggerTypingUseCase,
 } from "../src/application/index.js";
 import { dmPairingApprovalMaxFailures, maxOutboundFileBytes } from "../src/domain/index.js";
 import { FakeChatPlatform } from "./fakes/chat-platform.js";
@@ -32,6 +32,7 @@ function setup(allowedIps?: readonly string[]) {
     reply: new SendReplyUseCase(chat, access),
     send: new SendProactiveMessageUseCase(chat, access),
     sendFile: new SendFileUseCase(chat, access),
+    ownMessage: new ManageOwnMessageUseCase(chat, access),
     fetchAttachment: new FetchAttachmentUseCase(chat, access),
     history: new FetchHistoryUseCase(chat, access),
     typing: new TriggerTypingUseCase(chat, access),
@@ -123,7 +124,8 @@ it("executes all Discord tools over MCP Streamable HTTP against fake ports", asy
       await client.connect(transport);
       const catalog = await client.listTools();
       expect(catalog.tools.map(({ name }) => name).sort()).toEqual([
-        "discord_approve_pairing", "discord_fetch_attachment", "discord_history", "discord_react", "discord_reply",
+        "discord_approve_pairing", "discord_delete_message", "discord_edit_message",
+        "discord_fetch_attachment", "discord_history", "discord_react", "discord_reply",
         "discord_send", "discord_send_file", "discord_typing",
       ]);
       for (const [name, args] of [
@@ -434,6 +436,45 @@ it("returns native MCP attachment content only after authorization and hides fet
       expect((await call()).content).toEqual([{ type: "image", mimeType: "image/png", data: "AQID" }]);
       read.mockRejectedValueOnce(new Error("synthetic signed URL"));
       expect(await call()).toMatchObject({ isError: true, content: [{ type: "text", text: "Discord operation failed" }] });
+    } finally {
+      await client.close();
+    }
+  });
+});
+
+it("scopes edit and delete calls to authorized destinations and reports ownership refusal", async () => {
+  const { app, chat, conversations } = setup();
+  await conversations.getOrCreate("other", async () => ({
+    key: "other", conversationId: "session", botId: "bot", userId: "blocked",
+    target: { kind: "dm", channelId: blockedId, userId: "blocked" },
+  }));
+  await serveLocally(app, async (url) => {
+    const client = new Client({ name: "test-client", version: "1.0.0" });
+    try {
+      await client.connect(new StreamableHTTPClientTransport(url, {
+        requestInit: { headers: { authorization: `Bearer ${token}` } },
+      }));
+      for (const action of ["edit", "delete"] as const) {
+        const invoke = (extra = {}) => client.callTool({
+          name: `discord_${action}_message`, arguments: {
+            channelId, messageId, ...(action === "edit" ? { content: "corrected" } : {}), ...extra,
+          },
+        });
+        const change = vi.spyOn(chat, action === "edit" ? "editOwnMessage" : "deleteOwnMessage");
+        for (const args of [{ channelId: blockedId }, { conversationKey: "missing" }, { conversationKey: "other" }]) {
+          expect((await invoke(args)).isError).toBe(true);
+        }
+        if (action === "edit") {
+          for (const content of [" ", "x".repeat(2001), ["list"]]) expect((await invoke({ content })).isError).toBe(true);
+        }
+        expect(change).not.toHaveBeenCalled();
+        change.mockRejectedValueOnce(new MessageOwnershipError());
+        expect(await invoke()).toMatchObject({
+          isError: true, content: [{ type: "text", text: expect.stringContaining("authored by this Discord bot") }],
+        });
+        expect((await invoke()).isError).toBeUndefined();
+        expect(chat.calls.filter((call) => call.action === action)).toHaveLength(1);
+      }
     } finally {
       await client.close();
     }

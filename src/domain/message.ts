@@ -15,6 +15,14 @@ export interface ChatMessage {
   createdAt: number;
 }
 
+export interface ConversationExchange {
+  messageId: string;
+  content: string;
+  createdAt: number;
+  replied: boolean;
+  repliedAt?: number;
+}
+
 export interface InboundMessage extends ChatMessage {
   location: ChatLocation;
   roleIds: readonly string[];

@@ -36,6 +36,18 @@ const migrations = [
     ALTER TABLE conversations ADD COLUMN binding_mode TEXT NOT NULL DEFAULT 'routed'
       CHECK (binding_mode IN ('routed', 'explicit'));
   `,
+  `
+    CREATE TABLE conversation_exchanges (
+      conversation_key TEXT NOT NULL REFERENCES conversations(conversation_key) ON DELETE CASCADE,
+      message_id TEXT NOT NULL,
+      content TEXT NOT NULL,
+      created_at INTEGER NOT NULL,
+      replied_at INTEGER,
+      PRIMARY KEY (conversation_key, message_id)
+    ) STRICT;
+
+    CREATE INDEX exchanges_by_conversation_time ON conversation_exchanges (conversation_key, created_at, message_id);
+  `,
 ];
 
 export function migrate(database: DatabaseSync): void {

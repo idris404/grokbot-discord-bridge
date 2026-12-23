@@ -58,7 +58,7 @@ export class RoutineWebhookGateway implements RoutineWebhookPort {
   }
 
   async dispatch(request: AgentDispatchRequest, fallbackBotId?: string): Promise<void> {
-    const { conversation, message, history, reminder, replyToMessageId } = request;
+    const { conversation, message, history, recap, reminder, replyToMessageId } = request;
     const route = this.routes.get(conversation.botId);
     if (!route) throw new Error("No webhook configured for this bot");
 
@@ -69,6 +69,7 @@ export class RoutineWebhookGateway implements RoutineWebhookPort {
     const maxRetries = fallbackBotId === undefined ? webhook.maxRetries : 0;
     const fields = [payload.message, payload.context, payload.conversation];
     const attachmentsField = payload.attachments ?? (fields.includes("attachments") ? "_attachments" : "attachments");
+    const recapField = [...fields, attachmentsField].includes("recap") ? "_recap" : "recap";
     const body = JSON.stringify({
       [payload.message]: payload.messageFormat === "text"
         ? message.content
@@ -79,6 +80,7 @@ export class RoutineWebhookGateway implements RoutineWebhookPort {
         ...(replyToMessageId === undefined ? {} : { target: { ...conversation.target, replyToMessageId } }),
         ...(reminder ? { reminder } : {}),
       },
+      ...(recap?.length ? { [recapField]: recap } : {}),
       ...(message.attachments?.length ? { [attachmentsField]: message.attachments } : {}),
     });
     const idempotencyKey = createHash("sha256").update(JSON.stringify([conversation.key, message.id])).digest("hex");

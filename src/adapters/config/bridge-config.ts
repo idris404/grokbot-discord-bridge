@@ -52,11 +52,14 @@ export type RoutineWebhookConfig = z.infer<typeof webhookSchema>;
 
 const replyMode = z.enum(["inline", "thread"]).default("inline");
 
+const recapLimit = z.number().int().min(0).max(99);
+
 const botsSchema = z.strictObject({
   allowlist: z.strictObject({
     dmUserIds: z.array(discordIdSchema),
     guilds: z.record(discordIdSchema, guildPolicy),
   }),
+  recapLimit: recapLimit.default(10),
   historyLimit: z.number().int().min(0).max(99).default(10),
   routing: z.strictObject({
     channels: z.record(discordIdSchema, botId),
@@ -103,6 +106,7 @@ const singleBotEnvSchema = z.object({
   DISCORD_CHANNEL_IDS: optionalIdList,
   DISCORD_DM_USER_IDS: optionalIdList,
   DISCORD_REPLY_MODE: replyMode,
+  RECAP_LIMIT: z.string().regex(/^\d+$/).transform(Number).pipe(recapLimit).optional(),
 });
 
 function configFromEnv(env: Environment) {
@@ -116,8 +120,10 @@ function configFromEnv(env: Environment) {
     DISCORD_CHANNEL_IDS: env.DISCORD_CHANNEL_IDS ?? env.DISCORD_CHANNEL_ID,
     DISCORD_DM_USER_IDS: env.DISCORD_DM_USER_IDS ?? env.DISCORD_DM_USER_ID,
     DISCORD_REPLY_MODE: env.DISCORD_REPLY_MODE,
+    RECAP_LIMIT: env.RECAP_LIMIT,
   }), "single-bot environment (bots.config.json is missing)");
   return parseBotsConfig({
+    recapLimit: values.RECAP_LIMIT,
     allowlist: {
       dmUserIds: values.DISCORD_DM_USER_IDS ?? [],
       guilds: Object.fromEntries((values.DISCORD_GUILD_IDS ?? []).map((id) => [

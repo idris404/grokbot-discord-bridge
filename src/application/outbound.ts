@@ -2,7 +2,7 @@ import {
   discordMessageLimit, isAllowed, prepareOutboundFile,
   type Allowlist, type ChatLocation, type OutboundFile, type ProactiveTarget,
 } from "../domain/index.js";
-import type { ChatPlatformPort, ConversationRepositoryPort } from "./ports.js";
+import type { ChatPlatformPort, ClockPort, ConversationExchangeRepositoryPort, ConversationRepositoryPort } from "./ports.js";
 
 export interface OutboundTarget {
   channelId: string;
@@ -68,7 +68,11 @@ export class AuthorizeOutboundTarget {
 }
 
 export class SendReplyUseCase {
-  constructor(private readonly chat: ChatPlatformPort, private readonly authorize: AuthorizeOutboundTarget) {}
+  constructor(
+    private readonly chat: ChatPlatformPort,
+    private readonly authorize: AuthorizeOutboundTarget,
+    private readonly exchanges?: { repository: ConversationExchangeRepositoryPort; clock: ClockPort },
+  ) {}
 
   async execute(input: OutboundTarget & { content: string; messageId?: string }): Promise<void> {
     if (!input.content.trim() || (!input.messageId && input.conversationKey === undefined)) {
@@ -76,6 +80,11 @@ export class SendReplyUseCase {
     }
     const location = await this.authorize.execute(input);
     await this.chat.sendMessage(location, input.content, input.messageId);
+    if (input.messageId && this.exchanges) {
+      this.exchanges.repository.markExchangeReplied(
+        location.channelId, input.messageId, this.exchanges.clock.now(), input.conversationKey,
+      );
+    }
   }
 }
 

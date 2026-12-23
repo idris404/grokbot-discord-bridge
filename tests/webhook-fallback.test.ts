@@ -18,6 +18,7 @@ const request: AgentDispatchRequest = {
     roleIds: [], mentionsBot: true, fromBot: false,
   },
   history: [{ id: "prior", authorId: "test-user", content: "test history", createdAt: 0 }],
+  recap: [{ messageId: "prior", content: "test recap", createdAt: 0, replied: false }],
   receivedAt: 1,
   replyToMessageId: "test-message",
 };
@@ -26,7 +27,7 @@ const fallbackUrl = "https://example.invalid/fallback";
 const primarySecret = "synthetic-primary-secret";
 const fallbackSecret = "synthetic-fallback-secret";
 
-function setup() {
+function setup(recapRepository?: SqliteRepository) {
   const primary = example.bots.primary;
   const config = parseBotsConfig({
     ...example,
@@ -59,7 +60,7 @@ function setup() {
       return fallbackId ? [[id, fallbackId]] : [];
     })),
     log,
-  });
+  }, recapRepository ? { repository: recapRepository, limit: 10 } : undefined);
   return { dispatch, send, wait, log, limiter };
 }
 
@@ -92,6 +93,7 @@ describe("webhook fallback", () => {
     const primary = send.mock.calls[0][1];
     const fallback = send.mock.calls.at(-1)?.[1];
     expect(fallback?.body).toBe(primary?.body);
+    expect(JSON.parse(String(fallback?.body)).recap).toEqual(request.recap);
     expect(JSON.parse(String(fallback?.body)).conversation).toEqual({
       ...request.conversation, target: { ...target, replyToMessageId: request.message.id },
     });
@@ -120,11 +122,12 @@ describe("webhook fallback", () => {
   });
 
   it("uses the current bot's fallback after rebinding a stored conversation", async () => {
-    const { dispatch, send } = setup();
     const conversations = new SqliteRepository(new DatabaseSync(":memory:"));
+    const { dispatch, send } = setup(conversations);
     try {
       const previous = { ...request.conversation, botId: "third" };
       conversations.save(previous);
+      conversations.recordExchange(previous, { ...request.message, id: "older-message", createdAt: -1 }, 10);
       const inbound = new HandleInboundMessageUseCase(
         new FakeChatPlatform(), dispatch, conversations, { now: () => 10 },
         { allowlist: { guilds: { [target.guildId]: { channelIds: [target.channelId] } }, dmUserIds: [] }, historyLimit: 0 },
@@ -140,6 +143,7 @@ describe("webhook fallback", () => {
         botId: "primary", key: previous.key, conversationId: "rebound-session",
         target: { ...target, replyToMessageId: request.message.id },
       });
+      expect(JSON.parse(String(send.mock.calls[1][1]?.body))).not.toHaveProperty("recap");
       expect(await conversations.find(previous.key)).toMatchObject({ botId: "primary", target });
     } finally {
       conversations.close();

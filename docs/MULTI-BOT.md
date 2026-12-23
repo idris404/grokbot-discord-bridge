@@ -54,10 +54,12 @@ threads, inline channel conversations, and DMs. A removed bot's binding falls
 back to current routing. When a mapping changes bots, the bridge keeps its
 Discord key and destination and starts a fresh upstream session for the new bot.
 
-SQLite schema version 3 adds `conversations.binding_mode`. Legacy rows start
-as routed. Back up the database before upgrading if you may need to roll back.
-Older versions reject a version 3 database, so a rollback to an older binary
-requires a pre-upgrade backup or a compatible database downgrade.
+SQLite migration v3 adds `conversations.binding_mode` and defaults legacy rows
+to routed. Migration v4 adds `conversation_exchanges` for webhook recaps. A
+bot change starts a fresh recap when the mapping is rebound. Back up the
+database before upgrading if you may need to roll back. Older binaries reject
+newer schema versions, so a rollback requires a pre-upgrade backup or a
+compatible database downgrade.
 
 ### Optional webhook fallback
 

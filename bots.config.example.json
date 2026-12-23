@@ -7,7 +7,7 @@
       }
     }
   },
-  "historyLimit": 10,
+  "historyLimit": 30,
   "recapLimit": 10,
   "userCooldownMs": 3000,
   "routing": {

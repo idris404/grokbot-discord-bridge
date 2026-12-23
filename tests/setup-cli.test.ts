@@ -185,6 +185,20 @@ describe("non-interactive init", () => {
     });
   });
 
+  it("returns the same routine prompt documented for Grok Bot", async () => {
+    const { fetcher } = fakeFetch();
+    const result = await runInit(fakeIO(), fetcher, directory, {
+      nonInteractive: true, allChannels: true, json: true, env,
+    });
+    if (result.status !== "configured") throw new Error("Expected configured init");
+    expect(result.routinePrompt).toContain("durable memory");
+    expect(result.routinePrompt).toContain("recap when present");
+    expect(result.routinePrompt).toContain("via discord_reply");
+    for (const file of ["README.md", "AGENT-SETUP.md"]) {
+      expect(await readFile(file, "utf8")).toContain(`\`\`\`text\n${result.routinePrompt}\n\`\`\``);
+    }
+  });
+
   it("returns an invite action without writing a file when the bot is not installed", async () => {
     const { fetcher } = fakeFetch({ ...discordFixtures(), "/users/@me/guilds": [] });
     const io = fakeIO();

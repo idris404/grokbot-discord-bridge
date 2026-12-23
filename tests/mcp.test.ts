@@ -24,7 +24,8 @@ function setup(allowedIps?: readonly string[]) {
   chat.locations.set(channelId, { kind: "dm", channelId, userId });
   chat.dmChannels.set(userId, { kind: "dm", channelId, userId });
   chat.locations.set(blockedId, { kind: "dm", channelId: blockedId, userId: "blocked" });
-  const access = new AuthorizeOutboundTarget(chat, new InMemoryConversationRepository(), { dmUserIds: [userId], guilds: {} });
+  const conversations = new InMemoryConversationRepository();
+  const access = new AuthorizeOutboundTarget(chat, conversations, { dmUserIds: [userId], guilds: {} });
   const app = createMcpApp({ bearerToken: token, allowedIps }, {
     reply: new SendReplyUseCase(chat, access),
     send: new SendProactiveMessageUseCase(chat, access),
@@ -33,7 +34,7 @@ function setup(allowedIps?: readonly string[]) {
     typing: new TriggerTypingUseCase(chat, access),
     react: new AddReactionUseCase(chat, access),
   });
-  return { app, chat };
+  return { app, chat, conversations };
 }
 
 async function serveLocally(app: ReturnType<typeof setup>["app"], test: (url: URL) => Promise<void>) {
@@ -133,6 +134,35 @@ it("executes all Discord tools over MCP Streamable HTTP against fake ports", asy
       expect(denied.isError).toBe(true);
       expect(chat.calls.filter(({ action }) => action !== "resolve").map(({ action }) => action))
         .toEqual(["send", "send", "typing", "history", "react"]);
+    } finally {
+      await client.close();
+    }
+  });
+});
+
+it("accepts optional replyToMessageId and still supports conversation-only and legacy messageId calls", async () => {
+  const { app, chat, conversations } = setup();
+  const key = "test-key";
+  await conversations.getOrCreate(key, async () => ({
+    key, conversationId: "test-id", botId: "test-bot", userId, target: { kind: "dm", channelId, userId },
+  }));
+  await serveLocally(app, async (url) => {
+    const client = new Client({ name: "test-client", version: "1.0.0" });
+    try {
+      await client.connect(new StreamableHTTPClientTransport(url, {
+        requestInit: { headers: { authorization: `Bearer ${token}` } },
+      }));
+      for (const reference of [{ replyToMessageId: messageId }, {}, { messageId }]) {
+        const response = await client.callTool({
+          name: "discord_reply", arguments: { channelId, conversationKey: key, content: "hello", ...reference },
+        });
+        expect(response.isError).toBeUndefined();
+      }
+      expect(chat.calls.filter(({ action }) => action === "send")).toEqual(
+        [messageId, undefined, messageId].map((replyToMessageId) => ({
+          action: "send", channelId, value: { content: "hello", replyToMessageId },
+        })),
+      );
     } finally {
       await client.close();
     }

@@ -11,7 +11,9 @@
     "lint": "eslint .",
     "test": "vitest run",
     "build": "tsc",
-    "start": "node dist/main/run.js"
+    "start": "node dist/main/run.js",
+    "register-commands": "tsx src/main/register-commands.ts",
+    "invite-url": "tsx src/main/invite-url.ts"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",

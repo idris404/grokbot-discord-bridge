@@ -1,5 +1,6 @@
 import {
-  AttachmentBuilder, ChannelType, Client, Events, GatewayIntentBits, Partials, type Channel, type Message,
+  AttachmentBuilder, ChannelType, Client, DiscordAPIError, Events, GatewayIntentBits, Partials,
+  RESTJSONErrorCodes, type Channel, type Message,
 } from "discord.js";
 import type { ChatPlatformPort } from "../../application/index.js";
 import {
@@ -30,6 +31,18 @@ function toChatMessage(message: Message): ChatMessage {
     content: message.content,
     createdAt: message.createdTimestamp,
   };
+}
+
+function isUnknownReplyReference(error: unknown): boolean {
+  if (!(error instanceof DiscordAPIError)) return false;
+  if (error.code === RESTJSONErrorCodes.UnknownMessage) return error.status === 400 || error.status === 404;
+  if (error.code !== RESTJSONErrorCodes.InvalidFormBodyOrContentType || error.status !== 400) return false;
+
+  const body = error.rawError as {
+    errors?: { message_reference?: { _errors?: { code?: string }[] } };
+  };
+  const details = body.errors?.message_reference?._errors;
+  return Array.isArray(details) && details.some((detail) => detail?.code === "MESSAGE_REFERENCE_UNKNOWN_MESSAGE");
 }
 
 export class DiscordGateway implements ChatPlatformPort {
@@ -177,10 +190,15 @@ export class DiscordGateway implements ChatPlatformPort {
   async sendMessage(location: ChatLocation, content: string, replyToMessageId?: string): Promise<void> {
     const channel = await this.getChannel(location);
     for (const [index, chunk] of chunkMessage(content).entries()) {
-      await channel.send({
-        content: chunk,
-        reply: index === 0 && replyToMessageId ? { messageReference: replyToMessageId, failIfNotExists: true } : undefined,
-      });
+      const reply = index === 0 && replyToMessageId
+        ? { messageReference: replyToMessageId, failIfNotExists: true }
+        : undefined;
+      try {
+        await channel.send({ content: chunk, reply });
+      } catch (error) {
+        if (!reply || !isUnknownReplyReference(error)) throw error;
+        await channel.send({ content: chunk });
+      }
     }
   }
 }

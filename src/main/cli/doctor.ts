@@ -30,6 +30,91 @@ async function checkStatus(
   else report("FAIL", `${label} returned ${status ?? "no response"}`, hint);
 }
 
+const mcpInitializeBody = JSON.stringify({
+  jsonrpc: "2.0",
+  id: 1,
+  method: "initialize",
+  params: {
+    protocolVersion: "2025-03-26",
+    capabilities: {},
+    clientInfo: { name: "grokbot-discord-bridge-doctor", version: "0.1.0" },
+  },
+});
+
+function isSafeBearerEndpoint(rawUrl: string): boolean {
+  const parsed = new URL(rawUrl);
+  return parsed.protocol === "https:" || ["localhost", "127.0.0.1", "[::1]"].includes(parsed.hostname);
+}
+
+function isValidMcpInitializeResult(payload: unknown): boolean {
+  if (!payload || typeof payload !== "object") return false;
+  const record = payload as Record<string, unknown>;
+  if (record.jsonrpc !== "2.0" || "error" in record) return false;
+  const result = record.result;
+  if (!result || typeof result !== "object") return false;
+  const info = (result as Record<string, unknown>).serverInfo;
+  return typeof (result as Record<string, unknown>).protocolVersion === "string" &&
+    Boolean(info && typeof info === "object" && typeof (info as Record<string, unknown>).name === "string");
+}
+
+async function checkMcpInitialize(
+  fetcher: typeof fetch,
+  report: Report,
+  label: string,
+  url: string,
+  bearerToken: string | undefined,
+  hint: string,
+) {
+  if (!bearerToken) {
+    report("FAIL", `${label} skipped`, "Set a valid MCP_BEARER_TOKEN in .env.");
+    return;
+  }
+  if (!isSafeBearerEndpoint(url)) {
+    report("FAIL", `${label} refused over cleartext HTTP`, "Use an HTTPS public URL (or loopback) before sending MCP_BEARER_TOKEN.");
+    return;
+  }
+
+  let response: Response;
+  try {
+    response = await fetcher(url, {
+      method: "POST",
+      redirect: "manual",
+      signal: AbortSignal.timeout(5_000),
+      headers: {
+        accept: "application/json, text/event-stream",
+        "content-type": "application/json",
+        authorization: `Bearer ${bearerToken}`,
+      },
+      body: mcpInitializeBody,
+    });
+  } catch {
+    report("FAIL", `${label} returned no response`, hint);
+    return;
+  }
+
+  if (response.status !== 200) {
+    await response.body?.cancel();
+    report("FAIL", `${label} returned ${response.status}`, hint);
+    return;
+  }
+
+  try {
+    const raw = await response.text();
+    const contentType = response.headers.get("content-type") ?? "";
+    const jsonText = contentType.includes("text/event-stream")
+      ? raw.split(/\r?\n/).find((line) => line.startsWith("data:"))?.slice(5).trim() ?? ""
+      : raw;
+    const payload: unknown = JSON.parse(jsonText);
+    if (isValidMcpInitializeResult(payload)) {
+      report("PASS", `${label} succeeded`);
+    } else {
+      report("FAIL", `${label} returned an invalid MCP initialize payload`, hint);
+    }
+  } catch {
+    report("FAIL", `${label} returned an invalid MCP initialize payload`, hint);
+  }
+}
+
 async function checkDiscord(token: string | undefined, config: BotsConfig | undefined, fetcher: typeof fetch, report: Report) {
   if (!token || /\s/.test(token) || token.startsWith("replace-with-")) {
     report("FAIL", "Discord bot token is missing or invalid", "Set DISCORD_BOT_TOKEN in .env.");
@@ -135,8 +220,9 @@ export async function runDoctor(
     report("FAIL", "Bridge configuration", error instanceof ConfigurationError ? error.message : "Check .env and the bots configuration file.");
   }
 
+  let mcpToken: string | undefined;
   try {
-    parseMcpEnv(env);
+    mcpToken = parseMcpEnv(env).MCP_BEARER_TOKEN;
     report("PASS", "MCP environment validated");
   } catch (error) {
     report("FAIL", "MCP environment", error instanceof ConfigurationError ? error.message : "Check the MCP settings in .env.");
@@ -148,6 +234,14 @@ export async function runDoctor(
     const mcp = parseMcpListenEnv(env);
     const host = mcp.MCP_HOST === "::1" ? "[::1]" : "127.0.0.1";
     await checkStatus(fetcher, report, "Local /healthz", `http://${host}:${mcp.MCP_PORT}/healthz`, 200, "Start the bridge and verify MCP_PORT.");
+    await checkMcpInitialize(
+      fetcher,
+      report,
+      "Local /mcp authenticated initialize",
+      `http://${host}:${mcp.MCP_PORT}/mcp`,
+      mcpToken,
+      "Verify the running bridge uses the same MCP_BEARER_TOKEN, MCP_ALLOWED_IPS, and MCP_PORT.",
+    );
   } catch (error) {
     if (!(error instanceof ConfigurationError)) throw error;
     report("WARN", "Local /healthz skipped", "Fix MCP_HOST and MCP_PORT to check the local listener.");
@@ -159,6 +253,14 @@ export async function runDoctor(
       const base = publicBaseUrl(publicInput);
       await checkStatus(fetcher, report, "Public /healthz", `${base}/healthz`, 200, "Check the tunnel URL and verify it forwards to the bridge.");
       await checkStatus(fetcher, report, "Public /mcp without authorization", `${base}/mcp`, 401, "Verify that the tunnel forwards /mcp and that the bridge rejects requests without a token.");
+      await checkMcpInitialize(
+        fetcher,
+        report,
+        "Public /mcp authenticated initialize",
+        `${base}/mcp`,
+        mcpToken,
+        "Verify that the public endpoint forwards POST /mcp and Authorization headers to this bridge.",
+      );
     } catch (error) {
       if (!(error instanceof ConfigurationError)) throw error;
       report("FAIL", "Public base URL", error.message);

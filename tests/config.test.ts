@@ -110,6 +110,14 @@ describe("environment-only single-bot configuration", () => {
     expect((await loadBridgeConfig({ ...env, RECAP_LIMIT: "0" }, directory)).config.recapLimit).toBe(0);
   });
 
+  it("accepts a singular channel wildcard while keeping plural precedence", async () => {
+    const settings = { ...env, DISCORD_GUILD_ID: guild, DISCORD_CHANNEL_ID: "*" };
+    expect((await loadBridgeConfig(settings, directory)).config.allowlist.guilds[guild]).toEqual({ channelIds: "*" });
+    expect((await loadBridgeConfig({ ...settings, DISCORD_CHANNEL_IDS: channel }, directory)).config.allowlist.guilds[guild])
+      .toEqual({ channelIds: [channel] });
+    await expect(loadBridgeConfig({ ...settings, DISCORD_CHANNEL_IDS: "*" }, directory)).rejects.toThrow("DISCORD_CHANNEL_IDS");
+  });
+
   it("supports singular allowlists and thread replies", async () => {
     const { config } = await loadBridgeConfig({
       ...env, DISCORD_GUILD_ID: guild, DISCORD_CHANNEL_ID: channel, DISCORD_DM_USER_ID: user,

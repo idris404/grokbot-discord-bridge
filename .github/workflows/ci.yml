@@ -22,3 +22,28 @@ jobs:
       - run: npm run lint
       - run: npm test
       - run: npm run build
+
+  container:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Validate Compose profiles with placeholder config
+        run: |
+          cp .env.example .env
+          cp bots.config.example.json bots.config.json
+          docker compose --profile quick-tunnel --profile named-tunnel config --quiet
+      - name: Build runtime image
+        run: docker build --tag grokbot-discord-bridge:ci .
+      - name: Load the bridge and open SQLite as the runtime user
+        run: |
+          docker run --rm --mount type=volume,target=/data grokbot-discord-bridge:ci \
+            node --input-type=module -e '
+              import assert from "node:assert/strict";
+              import { SqliteRepository } from "./dist/adapters/sqlite/sqlite-repository.js";
+              import { startBridge } from "./dist/main/index.js";
+              assert.notEqual(process.getuid(), 0);
+              assert.equal(typeof startBridge, "function");
+              const repository = SqliteRepository.open(process.env.SQLITE_PATH);
+              repository.close();
+              console.log("The non-root runtime opened SQLite on the mounted volume.");
+            '

@@ -11,7 +11,7 @@
       }
     }
   },
-  "historyLimit": 10,
+  "historyLimit": 30,
   "userCooldownMs": 3000,
   "routing": {
     "channels": {

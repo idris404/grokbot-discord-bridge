@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 import { loadEnvFile } from "node:process";
 import { createInterface } from "node:readline";
+import { parseArgs } from "node:util";
 import { Writable } from "node:stream";
 import { ConfigurationError } from "../adapters/config/configuration-error.js";
 import { createInviteUrl } from "../adapters/discord/invite-url.js";
@@ -18,7 +19,41 @@ function loadOptionalEnv() {
   }
 }
 
-async function interactiveInit() {
+const initUsage = "Usage: grokbot-discord-bridge init [--non-interactive] [--all-channels | --channel-id ID] [--guild-id ID] [--public-url URL] [--update] [--json]";
+
+async function init(args: string[]) {
+  let values;
+  try {
+    ({ values } = parseArgs({
+      args,
+      options: {
+        "non-interactive": { type: "boolean" }, "all-channels": { type: "boolean" },
+        "guild-id": { type: "string" }, "channel-id": { type: "string" }, "public-url": { type: "string" },
+        update: { type: "boolean" }, json: { type: "boolean" },
+      },
+    }));
+  } catch {
+    throw new ConfigurationError(initUsage);
+  }
+  if (values["all-channels"] && values["channel-id"] !== undefined) throw new ConfigurationError(initUsage);
+  const options = {
+    nonInteractive: values["non-interactive"], allChannels: values["all-channels"],
+    update: values.update, json: values.json, guildId: values["guild-id"],
+    channelId: values["channel-id"], publicUrl: values["public-url"], env: process.env,
+  };
+  if (values.json && !values["non-interactive"]) throw new ConfigurationError("--json requires --non-interactive.");
+  if (values["non-interactive"]) {
+    const result = await runInit({
+      print: console.log,
+      async ask() { throw new Error("Non-interactive init cannot prompt"); },
+    }, fetch, ".", options);
+    if (values.json) console.log(JSON.stringify(result));
+    return;
+  }
+  await interactiveInit(options);
+}
+
+async function interactiveInit(options: Parameters<typeof runInit>[3]) {
   const output = new Writable({ write(_chunk, _encoding, done) { done(); } });
   const reader = createInterface({ input: process.stdin, output, terminal: Boolean(process.stdin.isTTY) });
   if (process.stdin.isTTY) console.log("Input is hidden while you type. Press Enter to submit each answer.");
@@ -33,7 +68,7 @@ async function interactiveInit() {
         if (line.done) throw new ConfigurationError("Input ended before setup was complete.");
         return line.value;
       },
-    }, fetch);
+    }, fetch, ".", options);
   } finally {
     reader.close();
   }
@@ -47,8 +82,7 @@ async function main([command, ...args]: string[]) {
       console.log(usage);
       return;
     case "init":
-      if (args.length) throw new ConfigurationError(usage);
-      await interactiveInit();
+      await init(args);
       return;
     case "start":
       if (args.length) throw new ConfigurationError(usage);
@@ -79,6 +113,9 @@ async function main([command, ...args]: string[]) {
 try {
   await main(process.argv.slice(2));
 } catch (error) {
-  console.error(error instanceof ConfigurationError ? error.message : "Command failed. Check input, network access, and .env permissions.");
+  const message = error instanceof ConfigurationError ? error.message : "Command failed. Check input, network access, and .env permissions.";
+  if (process.argv[2] === "init" && process.argv.slice(3).includes("--json")) {
+    console.log(JSON.stringify({ status: "error", message }));
+  } else console.error(message);
   process.exitCode = 1;
 }

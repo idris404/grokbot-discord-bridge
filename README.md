@@ -66,6 +66,32 @@ the routine webhook settings and public URL later. If a bots JSON config
 already exists, it still takes precedence over the wizard's allowlist and
 webhook settings.
 
+### Non-interactive setup
+
+Supply `DISCORD_BOT_TOKEN` through the process environment and run:
+
+```sh
+node dist/main/cli.js init --non-interactive --all-channels --json
+```
+
+Use `--all-channels` only when you want every channel in the selected guild.
+For one channel, pass `--guild-id ID --channel-id ID` or set
+`DISCORD_GUILD_ID` and `DISCORD_CHANNEL_ID`. With a single eligible guild or
+channel, the CLI can select it automatically. Set the optional webhook URL,
+webhook secret, or existing MCP token in the environment. `PUBLIC_BASE_URL`
+or `--public-url URL` sets the connector origin.
+
+If the bot has yet to join the chosen server, `--json` returns
+`status: "invite_required"` and the invite URL without writing a file. Open
+the invite and rerun. On success, the JSON result shows IDs, the connector
+URL, and masked credential fields. Read the actual token from the local file
+when configuring the MCP connector.
+
+Use `--update` to replace the bridge setup values in an existing regular
+`.env` file. It keeps unrelated values and the existing MCP token unless
+you supply a replacement. It rewrites dotenv formatting and uses one guild
+and channel selection in place of any previous plural lists.
+
 Once the bridge is running, run `node dist/main/cli.js doctor`. The checklist
 checks Discord configuration and access, the local health endpoint, and
 webhook reachability via HEAD. It exits with status 1 when a required check
@@ -99,7 +125,7 @@ For a local single-bot setup, create `.env` if you do not already have one:
 test -e .env || cp .env.example .env
 ```
 
-Set `DISCORD_BOT_TOKEN`, `ROUTINE_WEBHOOK_URL`, `ROUTINE_WEBHOOK_SECRET`, and `MCP_BEARER_TOKEN`. Set both `DISCORD_GUILD_ID` and `DISCORD_CHANNEL_ID` for guild mentions, or `DISCORD_DM_USER_ID` to allow a DM user. The comma-separated plural forms `DISCORD_GUILD_IDS`, `DISCORD_CHANNEL_IDS`, and `DISCORD_DM_USER_IDS` take precedence over their singular forms. The channel list applies to each listed guild. Omitted allowlists deny access in environment-only mode. Use `bots.config.json` for guild-wide channel access. Set `DISCORD_REPLY_MODE=thread` to opt into thread replies. The default is `inline`.
+Set `DISCORD_BOT_TOKEN`, `ROUTINE_WEBHOOK_URL`, `ROUTINE_WEBHOOK_SECRET`, and `MCP_BEARER_TOKEN`. Set both `DISCORD_GUILD_ID` and `DISCORD_CHANNEL_ID` for guild mentions, or `DISCORD_DM_USER_ID` to allow a DM user. Set `DISCORD_CHANNEL_ID=*` to allow every channel in the selected guilds. The comma-separated plural forms `DISCORD_GUILD_IDS`, `DISCORD_CHANNEL_IDS`, and `DISCORD_DM_USER_IDS` take precedence over their singular forms. The channel list applies to each listed guild. Omitted allowlists deny access in environment-only mode. Use `bots.config.json` for guild-wide channel access. Set `DISCORD_REPLY_MODE=thread` to opt into thread replies. The default is `inline`.
 
 The single bot is named `primary`. It sends the routine secret as a Bearer credential and uses the `message`, `history`, and `conversation` payload fields, with `recap` when prior exchanges exist. Set `RECAP_LIMIT=0` to disable recap in environment-only mode. `GROK_WEBHOOK_URL` and `GROK_WEBHOOK_TOKEN` are fallback aliases for the canonical webhook variables.
 

@@ -161,6 +161,79 @@ describe("init wizard", () => {
   });
 });
 
+describe("non-interactive init", () => {
+  const env = {
+    DISCORD_BOT_TOKEN: botToken, ROUTINE_WEBHOOK_URL: webhookUrl, ROUTINE_WEBHOOK_SECRET: webhookSecret,
+    MCP_BEARER_TOKEN: mcpToken,
+  };
+
+  it("writes the selected guild-wide config and returns masked JSON data without prompting", async () => {
+    const { fetcher, calls } = fakeFetch();
+    const io = fakeIO();
+    const result = await runInit(io, fetcher, directory, {
+      nonInteractive: true, allChannels: true, json: true, guildId, publicUrl, env,
+    });
+    expect(result).toMatchObject({ status: "configured", guildId, channelId: "*", webhookReady: true, mcpUrl: `${publicUrl}/mcp` });
+    expect(result).toMatchObject({ secrets: { DISCORD_BOT_TOKEN: "****", ROUTINE_WEBHOOK_SECRET: "****", MCP_BEARER_TOKEN: "****" } });
+    expect(JSON.stringify(result)).not.toContain(botToken);
+    expect(JSON.stringify(result)).not.toContain(mcpToken);
+    expect(io.ask).not.toHaveBeenCalled();
+    expect(io.output()).toBe("");
+    expect(calls.some(({ url }) => url.endsWith(channelsPath))).toBe(false);
+    expect(parseEnv(await readFile(join(directory, ".env"), "utf8"))).toMatchObject({
+      DISCORD_CHANNEL_ID: "*", ROUTINE_WEBHOOK_SECRET: webhookSecret, MCP_BEARER_TOKEN: mcpToken,
+    });
+  });
+
+  it("returns an invite action without writing a file when the bot is not installed", async () => {
+    const { fetcher } = fakeFetch({ ...discordFixtures(), "/users/@me/guilds": [] });
+    const io = fakeIO();
+    const result = await runInit(io, fetcher, directory, { nonInteractive: true, json: true, env });
+    expect(result).toMatchObject({ status: "invite_required", inviteUrl: expect.stringContaining(appId) });
+    await expect(stat(join(directory, ".env"))).rejects.toMatchObject({ code: "ENOENT" });
+  });
+
+  it("retains unrelated settings and the previous MCP token on update", async () => {
+    const path = join(directory, ".env");
+    await writeFile(path, [
+      `DISCORD_BOT_TOKEN=${botToken}`, `MCP_BEARER_TOKEN=${mcpToken}`, `DISCORD_CHANNEL_IDS=${channelId}`,
+      "KEEP='line one\nline two'", "",
+    ].join("\n"), { mode: 0o644 });
+    const { fetcher } = fakeFetch();
+    await runInit(fakeIO(), fetcher, directory, {
+      nonInteractive: true, update: true, allChannels: true,
+      env: { ROUTINE_WEBHOOK_URL: webhookUrl, ROUTINE_WEBHOOK_SECRET: webhookSecret },
+    });
+    const values = parseEnv(await readFile(path, "utf8"));
+    expect(values).toMatchObject({ KEEP: "line one\nline two", MCP_BEARER_TOKEN: mcpToken, DISCORD_CHANNEL_ID: "*" });
+    expect(values.DISCORD_CHANNEL_IDS).toBeUndefined();
+    expect((await stat(path)).mode & 0o777).toBe(0o600);
+  });
+
+  it("rejects updates to symlinks", async () => {
+    const existing = join(directory, "existing.env");
+    await writeFile(existing, "KEEP=original\n");
+    await symlink(existing, join(directory, ".env"));
+    const { fetcher } = fakeFetch();
+    await expect(runInit(fakeIO(), fetcher, directory, { nonInteractive: true, update: true, env }))
+      .rejects.toThrow("regular .env file");
+    expect(await readFile(existing, "utf8")).toBe("KEEP=original\n");
+  });
+
+  it("leaves an external edit intact when the file changes during validation", async () => {
+    const path = join(directory, ".env");
+    await writeFile(path, "KEEP=original\n");
+    const { fetcher } = fakeFetch();
+    fetcher.mockImplementationOnce(async () => {
+      await writeFile(path, "KEEP=edited\n");
+      return Response.json({ id: botId, bot: true });
+    });
+    await expect(runInit(fakeIO(), fetcher, directory, { nonInteractive: true, update: true, env }))
+      .rejects.toThrow(".env changed during init");
+    expect(await readFile(path, "utf8")).toBe("KEEP=edited\n");
+  });
+});
+
 describe("doctor", () => {
   const env = {
     DISCORD_BOT_TOKEN: botToken, DISCORD_GUILD_ID: guildId, DISCORD_CHANNEL_ID: channelId,

@@ -1,10 +1,12 @@
 import { randomBytes } from "node:crypto";
+import { parseEnv } from "node:util";
 import { join } from "node:path";
-import { routineWebhookUrlSchema } from "../../adapters/config/bridge-config.js";
+import { discordIdSchema, routineWebhookUrlSchema } from "../../adapters/config/bridge-config.js";
 import { ConfigurationError } from "../../adapters/config/configuration-error.js";
+import { parseMcpEnv } from "../../adapters/config/mcp-config.js";
 import { createInviteUrl } from "../../adapters/discord/invite-url.js";
 import { createDiscordSetupApi, isTextChannel, messageContentHint } from "../../adapters/discord/setup-api.js";
-import { assertEnvAbsent, publicBaseUrl, writeNewEnv } from "./settings.js";
+import { assertEnvAbsent, publicBaseUrl, readEnvForUpdate, updateEnv, writeNewEnv } from "./settings.js";
 
 interface WizardIO {
   ask(prompt: string, secret?: boolean): Promise<string>;
@@ -44,63 +46,117 @@ async function choose<T extends { name: string }>(io: WizardIO, label: string, c
   return choice;
 }
 
-export async function runInit(io: WizardIO, fetcher: typeof fetch, directory = ".") {
-  const path = join(directory, ".env");
-  await assertEnvAbsent(path);
+interface InitOptions {
+  nonInteractive?: boolean;
+  allChannels?: boolean;
+  update?: boolean;
+  json?: boolean;
+  guildId?: string;
+  channelId?: string;
+  publicUrl?: string;
+  env?: Readonly<Record<string, string | undefined>>;
+}
 
-  const token = (await io.ask("Discord bot token (hidden): ", true)).trim();
+export async function runInit(io: WizardIO, fetcher: typeof fetch, directory = ".", options: InitOptions = {}) {
+  const path = join(directory, ".env");
+  if (!options.update) await assertEnvAbsent(path);
+  const original = options.update ? await readEnvForUpdate(path) : undefined;
+  const previous = original === undefined ? {} : parseEnv(original);
+  const env = { ...previous, ...options.env };
+  const print = (line: string) => { if (!options.json) io.print(line); };
+  const input = async (value: string | undefined, prompt: string, secret = false) =>
+    (value ?? (options.nonInteractive ? "" : await io.ask(prompt, secret))).trim();
+
+  const token = await input(env.DISCORD_BOT_TOKEN, "Discord bot token (hidden): ", true);
   if (!token || /\s/.test(token) || token.startsWith("replace-with-")) {
-    throw new ConfigurationError("Enter a Discord bot token from the application's Bot page.");
+    throw new ConfigurationError("Set DISCORD_BOT_TOKEN to the token from the application's Bot page.");
   }
   const discord = createDiscordSetupApi(token, fetcher);
   const identity = await discord.identity().catch(() => {
     throw new ConfigurationError("Discord could not verify the bot. Check the Bot token and your network connection.");
   });
-  if (!identity.hasMessageContent) io.print(messageContentHint);
-  io.print(`Discord invite URL: ${createInviteUrl(identity.applicationId)}`);
+  const inviteUrl = createInviteUrl(identity.applicationId);
+  const identityResult = { applicationId: identity.applicationId, hasMessageContent: identity.hasMessageContent, inviteUrl };
+  if (!identity.hasMessageContent) print(messageContentHint);
+  print(`Discord invite URL: ${inviteUrl}`);
 
   const listGuilds = () => discord.guilds().catch(() => {
     throw new ConfigurationError("Could not list Discord servers. Check the bot token and try again.");
   });
   let guilds = await listGuilds();
-  if (!guilds.length) {
+  if (!guilds.length && !options.nonInteractive) {
     await io.ask("Invite the bot to your server, then press Enter to refresh: ");
     guilds = await listGuilds();
   }
-  if (!guilds.length) throw new ConfigurationError("Discord lists no servers for the bot. Finish the invite and run init again.");
-  const guild = await choose(io, "server", guilds);
-  const channels = await discord.channels(guild.id).catch(() => {
-    throw new ConfigurationError("Could not list channels. Check that the bot is still in the selected server.");
-  });
-  const eligible = channels.filter(isTextChannel);
-  if (!eligible.length) throw new ConfigurationError("Create a text or announcement channel in the selected server, then run init again.");
-  const channel = await choose(io, "channel", eligible);
 
-  const webhookUrl = (await io.ask("Routine webhook URL (Enter to skip): ")).trim();
+  const guildId = options.guildId ?? env.DISCORD_GUILD_ID;
+  if (guildId !== undefined && !discordIdSchema.safeParse(guildId).success) {
+    throw new ConfigurationError("Set DISCORD_GUILD_ID or --guild-id to a valid Discord server ID.");
+  }
+  if (options.nonInteractive && (!guilds.length || (guildId && !guilds.some(({ id }) => id === guildId)))) {
+    print("Invite the bot to the intended server, then run init again.");
+    return { status: "invite_required", ...identityResult } as const;
+  }
+  if (!guilds.length) throw new ConfigurationError("Discord lists no servers for the bot. Finish the invite and run init again.");
+  const guild = guildId ? guilds.find(({ id }) => id === guildId)
+    : options.nonInteractive ? (guilds.length === 1 ? guilds[0] : undefined)
+    : await choose(io, "server", guilds);
+  if (!guild) throw new ConfigurationError("Select an installed server with DISCORD_GUILD_ID or --guild-id.");
+
+  let channelId = options.channelId ?? env.DISCORD_CHANNEL_ID;
+  if (options.allChannels || channelId === "*") {
+    channelId = "*";
+  } else {
+    const channels = await discord.channels(guild.id).catch(() => {
+      throw new ConfigurationError("Could not list channels. Check that the bot is still in the selected server.");
+    });
+    const eligible = channels.filter(isTextChannel);
+    if (!eligible.length) throw new ConfigurationError("Create a text or announcement channel in the selected server, then run init again.");
+    const channel = channelId ? eligible.find(({ id }) => id === channelId)
+      : options.nonInteractive ? (eligible.length === 1 ? eligible[0] : undefined)
+      : await choose(io, "channel", eligible);
+    if (!channel) throw new ConfigurationError("Select a text channel with DISCORD_CHANNEL_ID or --channel-id, or use --all-channels.");
+    channelId = channel.id;
+  }
+
+  const webhookUrl = await input(env.ROUTINE_WEBHOOK_URL ?? env.GROK_WEBHOOK_URL, "Routine webhook URL (Enter to skip): ");
   if (webhookUrl && !routineWebhookUrlSchema.safeParse(webhookUrl).success) {
     throw new ConfigurationError("Enter an HTTPS routine webhook URL or loopback HTTP URL.");
   }
-  const webhookSecret = (await io.ask("Routine webhook secret (hidden, Enter to skip): ", true)).trim();
-  const publicInput = (await io.ask("Public base URL (Enter to skip): ")).trim();
+  const webhookSecret = await input(env.ROUTINE_WEBHOOK_SECRET ?? env.GROK_WEBHOOK_TOKEN, "Routine webhook secret (hidden, Enter to skip): ", true);
+  const publicInput = await input(options.publicUrl ?? env.PUBLIC_BASE_URL, "Public base URL (Enter to skip): ");
   const publicUrl = publicInput ? publicBaseUrl(publicInput) : "<public-url>";
+  const mcpToken = env.MCP_BEARER_TOKEN ?? randomBytes(32).toString("hex");
+  parseMcpEnv({ MCP_BEARER_TOKEN: mcpToken });
 
-  await writeNewEnv(path, {
+  const values: Record<string, string> = {
+    ...previous,
     DISCORD_BOT_TOKEN: token,
     DISCORD_APPLICATION_ID: identity.applicationId,
     DISCORD_GUILD_ID: guild.id,
-    DISCORD_CHANNEL_ID: channel.id,
-    MCP_BEARER_TOKEN: randomBytes(32).toString("hex"),
+    DISCORD_CHANNEL_ID: channelId,
+    MCP_BEARER_TOKEN: mcpToken,
     ...(webhookUrl ? { ROUTINE_WEBHOOK_URL: webhookUrl } : {}),
     ...(webhookSecret ? { ROUTINE_WEBHOOK_SECRET: webhookSecret } : {}),
     ...(publicInput ? { PUBLIC_BASE_URL: publicUrl } : {}),
-  });
+  };
+  delete values.DISCORD_GUILD_IDS;
+  delete values.DISCORD_CHANNEL_IDS;
+  if (original === undefined) await writeNewEnv(path, values);
+  else await updateEnv(path, original, values);
 
-  io.print("Wrote .env (mode 600). Discord and MCP tokens: ****");
-  if (webhookSecret) io.print("Routine webhook secret: ****");
-  if (!webhookUrl || !webhookSecret) io.print("Set ROUTINE_WEBHOOK_URL and ROUTINE_WEBHOOK_SECRET in .env before starting.");
-  io.print("Grok Bot routine prompt:");
-  io.print(routinePrompt);
-  io.print("MCP connector: Streamable HTTP");
-  io.print(`URL: ${publicUrl}/mcp`);
-  io.print("Authorization: copy MCP_BEARER_TOKEN from .env. Paste it raw or as Bearer <token>.");
+  const mcpUrl = `${publicUrl}/mcp`;
+  print("Wrote .env (mode 600). Discord and MCP tokens: ****");
+  if (webhookSecret) print("Routine webhook secret: ****");
+  if (!webhookUrl || !webhookSecret) print("Set ROUTINE_WEBHOOK_URL and ROUTINE_WEBHOOK_SECRET in .env before starting.");
+  print("Grok Bot routine prompt:");
+  print(routinePrompt);
+  print("MCP connector: Streamable HTTP");
+  print(`URL: ${mcpUrl}`);
+  print("Authorization: copy MCP_BEARER_TOKEN from .env. Paste it raw or as Bearer <token>.");
+  return {
+    status: "configured", ...identityResult, guildId: guild.id, channelId, mcpUrl, routinePrompt,
+    webhookReady: Boolean(webhookUrl && webhookSecret),
+    secrets: { DISCORD_BOT_TOKEN: "****", MCP_BEARER_TOKEN: "****", ...(webhookSecret ? { ROUTINE_WEBHOOK_SECRET: "****" } : {}) },
+  } as const;
 }

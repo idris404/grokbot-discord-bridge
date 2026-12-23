@@ -1,4 +1,6 @@
-import { lstat, open, unlink } from "node:fs/promises";
+import { constants } from "node:fs";
+import { dirname, join } from "node:path";
+import { lstat, mkdtemp, open, rename, rm, unlink } from "node:fs/promises";
 import { parseEnv } from "node:util";
 import { ConfigurationError } from "../../adapters/config/configuration-error.js";
 
@@ -21,7 +23,7 @@ export async function assertEnvAbsent(path: string) {
 }
 
 function envLine(key: string, value: string) {
-  if (!["\r", "\n", "\0"].some((character) => value.includes(character))) {
+  if (!value.includes("\0")) {
     for (const quote of ["'", '"', "`"]) {
       const line = `${key}=${quote}${value}${quote}`;
       const parsed = parseEnv(line);
@@ -43,4 +45,40 @@ export async function writeNewEnv(path: string, values: Record<string, string>) 
     throw error;
   }
   await file.close();
+}
+
+export async function readEnvForUpdate(path: string) {
+  const stat = await lstat(path).catch((error: NodeJS.ErrnoException) => {
+    if (error.code === "ENOENT") return undefined;
+    throw error;
+  });
+  if (!stat) return undefined;
+  if (!stat.isFile()) throw new ConfigurationError("Update requires a regular .env file.");
+  const file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+  try {
+    if (!(await file.stat()).isFile()) throw new ConfigurationError("Update requires a regular .env file.");
+    return await file.readFile("utf8");
+  } finally {
+    await file.close();
+  }
+}
+
+export async function updateEnv(path: string, original: string, values: Record<string, string>) {
+  const lockPath = `${path}.init.lock`;
+  const lock = await open(lockPath, "wx", 0o600);
+  try {
+    if (await readEnvForUpdate(path) !== original) throw new ConfigurationError(".env changed during init. Run init again.");
+    const directory = await mkdtemp(join(dirname(path), ".env.init-"));
+    try {
+      const updated = join(directory, "settings");
+      await writeNewEnv(updated, values);
+      if (await readEnvForUpdate(path) !== original) throw new ConfigurationError(".env changed during init. Run init again.");
+      await rename(updated, path);
+    } finally {
+      await rm(directory, { recursive: true, force: true });
+    }
+  } finally {
+    await lock.close();
+    await unlink(lockPath);
+  }
 }

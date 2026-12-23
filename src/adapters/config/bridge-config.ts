@@ -113,11 +113,12 @@ function configFromEnv(env: Environment) {
   const secretName = env.ROUTINE_WEBHOOK_SECRET === undefined && env.GROK_WEBHOOK_TOKEN !== undefined
     ? "GROK_WEBHOOK_TOKEN"
     : "ROUTINE_WEBHOOK_SECRET";
+  const allChannels = env.DISCORD_CHANNEL_IDS === undefined && env.DISCORD_CHANNEL_ID?.trim() === "*";
   const values = validate(singleBotEnvSchema.safeParse({
     ROUTINE_WEBHOOK_URL: env.ROUTINE_WEBHOOK_URL ?? env.GROK_WEBHOOK_URL,
     ROUTINE_WEBHOOK_SECRET: env[secretName],
     DISCORD_GUILD_IDS: env.DISCORD_GUILD_IDS ?? env.DISCORD_GUILD_ID,
-    DISCORD_CHANNEL_IDS: env.DISCORD_CHANNEL_IDS ?? env.DISCORD_CHANNEL_ID,
+    DISCORD_CHANNEL_IDS: env.DISCORD_CHANNEL_IDS ?? (allChannels ? undefined : env.DISCORD_CHANNEL_ID),
     DISCORD_DM_USER_IDS: env.DISCORD_DM_USER_IDS ?? env.DISCORD_DM_USER_ID,
     DISCORD_REPLY_MODE: env.DISCORD_REPLY_MODE,
     RECAP_LIMIT: env.RECAP_LIMIT,
@@ -127,7 +128,7 @@ function configFromEnv(env: Environment) {
     allowlist: {
       dmUserIds: values.DISCORD_DM_USER_IDS ?? [],
       guilds: Object.fromEntries((values.DISCORD_GUILD_IDS ?? []).map((id) => [
-        id, { channelIds: values.DISCORD_CHANNEL_IDS ?? [] },
+        id, { channelIds: allChannels ? "*" : values.DISCORD_CHANNEL_IDS ?? [] },
       ])),
     },
     routing: { channels: {}, roles: {}, defaultBotId: "primary" },

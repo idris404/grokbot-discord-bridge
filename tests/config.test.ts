@@ -105,6 +105,12 @@ describe("environment-only single-bot configuration", () => {
     });
   });
 
+  it("defaults guild history to 30 while preserving explicit JSON settings", async () => {
+    expect((await loadBridgeConfig(env, directory)).config.historyLimit).toBe(30);
+    expect(parseBotsConfig({ ...example, historyLimit: undefined }).historyLimit).toBe(30);
+    expect(parseBotsConfig({ ...example, historyLimit: 10 }).historyLimit).toBe(10);
+  });
+
   it("defaults the env-only recap limit and allows disabling it", async () => {
     expect((await loadBridgeConfig(env, directory)).config.recapLimit).toBe(10);
     expect((await loadBridgeConfig({ ...env, RECAP_LIMIT: "0" }, directory)).config.recapLimit).toBe(0);

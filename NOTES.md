@@ -11,7 +11,7 @@
 
 ## Webhook contract and assumptions
 
-The operator provides each endpoint and its expected auth and payload contract. The primary mapping in the examples uses `message`, `history`, and `conversation` at the top level, and the optional attachments field is configurable. See the [request example, auth headers, and routine prompt](README.md#3-configure-the-grok-bot-routine-webhook).
+The operator provides each endpoint and its expected auth and payload contract. The primary mapping in the examples uses `message`, `history`, and `conversation` at the top level, and the optional attachments field is configurable. See the [request example, auth headers, and routine prompt](docs/CONFIGURATION.md#3-configure-the-grok-bot-routine-webhook).
 
 The bridge supports no auth, Bearer, a custom secret header, and HMAC-SHA256 over the exact request body. It does not follow redirects. Every attempt shares the same idempotency key for the conversation and trigger message. It retries only HTTP 429 and 5xx within the configured budget. Receiver-side deduplication depends on the routine.
 

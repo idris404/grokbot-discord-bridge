@@ -1,0 +1,121 @@
+# Manual setup
+
+For interactive assistance, see [AGENT-SETUP.md](../AGENT-SETUP.md). For settings, see [Configuration](CONFIGURATION.md).
+
+Run locally on an always-on machine with a [free stable tunnel](TUNNELS.md), or see the [deployment guide](DEPLOY.md) for GHCR images and paid, usage-based Railway and Fly.io hosting.
+
+## Setup wizard and diagnostics
+
+From a checkout, use Node 24 or later:
+
+```sh
+npm ci
+npm run build
+node dist/main/cli.js init
+```
+
+The packaged CLI exposes the same commands as `grokbot-discord-bridge init`,
+`grokbot-discord-bridge start`, `grokbot-discord-bridge up`,
+`grokbot-discord-bridge invite-url [appId]`, and
+`grokbot-discord-bridge doctor`. The bridge uses Node's built-in SQLite
+driver and can reopen existing bridge databases.
+
+Create a Discord application and copy the Bot token from its **Bot** page
+before running `init`. The wizard hides typed input and checks the token and
+Message Content Intent. It prints an invite link and lets you pick a server and
+text or announcement channel. It creates `.env` with mode 600 and stops if that
+file already exists. Copy the generated MCP token from `.env`. You can fill in
+the routine webhook settings and public URL later. If a bots JSON config
+already exists, it still takes precedence over the wizard's allowlist and
+webhook settings.
+
+### Non-interactive setup
+
+Supply `DISCORD_BOT_TOKEN` through the process environment and run:
+
+```sh
+node dist/main/cli.js init --non-interactive --all-channels --json
+```
+
+Use `--all-channels` only when you want every channel in the selected guild.
+For one channel, pass `--guild-id ID --channel-id ID` or set
+`DISCORD_GUILD_ID` and `DISCORD_CHANNEL_ID`. With a single eligible guild or
+channel, the CLI can select it automatically. Set the optional webhook URL,
+webhook secret, or existing MCP token in the environment. `PUBLIC_BASE_URL`
+or `--public-url URL` sets the connector origin.
+
+If the bot has yet to join the chosen server, `--json` returns
+`status: "invite_required"` and the invite URL without writing a file. Open
+the invite and rerun. On success, the JSON result shows IDs, the connector
+URL, and masked credential fields. Read the actual token from the local file
+when configuring the MCP connector.
+
+Use `--update` to replace the bridge setup values in an existing regular
+`.env` file. It keeps unrelated values and the existing MCP token unless
+you supply a replacement. It rewrites dotenv formatting and uses one guild
+and channel selection in place of any previous plural lists.
+
+## 1. Create and install a Discord app manually
+
+1. Create an application in the [Discord Developer Portal](https://discord.com/developers/applications). Copy the **Application ID** and get the **Bot token** from the app's Bot settings. Use a test server and an account that can install the app there. [Discord application setup](https://docs.discord.com/developers/quick-start/getting-started)
+2. Enable **Message Content Intent** on the Bot page. The bridge requests the Guilds, Guild Messages, Direct Messages, and Message Content Gateway intents. [Discord Gateway intent settings](https://docs.discord.com/developers/events/gateway#privileged-intents)
+3. With Node 24 or later, install dependencies and generate the server invite. Replace the sample application ID with yours.
+
+   ```sh
+   node --version
+   npm ci
+   npm run invite-url -- 100000000000000001
+   ```
+
+   Open the printed URL and install the app in the test server. The URL uses `bot` and `applications.commands` scopes and requests the channel, thread, history, file, and reaction permissions the bridge uses. Messages are sent by the installed app's bot account. Discord controls the APP badge on that identity. [Discord OAuth2 bot installation](https://docs.discord.com/developers/topics/oauth2#bot-authorization-flow)
+4. Use Discord Developer Mode to copy the test guild, channel, and user IDs, plus role IDs if you restrict guild senders. Use string IDs in configuration.
+
+## 2. Configure the bridge
+
+Follow the [configuration reference](CONFIGURATION.md#2-configure-the-bridge).
+
+## 3. Configure the Grok Bot routine webhook
+
+Follow the [webhook configuration reference](CONFIGURATION.md#3-configure-the-grok-bot-routine-webhook).
+
+## 4. Start the bridge and connect MCP
+
+Start from the repository root. `npm start` reads `.env` when present. Exported environment variables take precedence. Use `npm run up` (or `grokbot-discord-bridge up`) for supervised local execution that builds `dist/` automatically when missing, restarts the bridge on unexpected exits with exponential backoff (1s–30s, resetting after 60s of stable uptime), and forwards `SIGINT` and `SIGTERM` cleanly.
+
+```sh
+npm run build
+npm start
+# Or run under the local supervisor:
+npm run up
+```
+
+Or use Docker Compose with its non-root Node 24 image and persistent `bridge-data` volume:
+
+```sh
+docker compose up --build -d bridge
+curl -fsS http://127.0.0.1:3030/healthz
+```
+
+The listener starts after Discord is ready and command registration completes. Health returns `{"ok":true}` when the listener is available.
+
+Use **ngrok's free static dev domain** by default. Install ngrok, set `NGROK_AUTHTOKEN` and `NGROK_DOMAIN` in `.env`, then run `npm run tunnel:ngrok` in a second terminal. If you already use Tailscale, `npm run tunnel:tailscale` starts a public Funnel on your device's `ts.net` hostname. The [tunnel guide](TUNNELS.md) covers both, the optional ngrok Compose profile, and Cloudflare named tunnels.
+
+Use a stable hostname for the Grok Bot connector. Cloudflare Quick Tunnels, anonymous Serveo tunnels, and free localhost.run tunnels are suited to short tests. A changed or expired hostname, throttling, or DNS returning NXDOMAIN can break the saved MCP connection. See the [provider details](TUNNELS.md#temporary-tunnels).
+
+In a Grok Bot connector that supports custom request headers, select **Streamable HTTP**, set the URL to `https://<tunnel-host>/mcp`, and set `Authorization: Bearer <MCP_BEARER_TOKEN>`. The server uses stateless JSON-RPC POST. The connector must support that transport and custom authorization headers. Clients can also send the raw token as `Authorization: <MCP_BEARER_TOKEN>`.
+
+| MCP tool | Inputs |
+| --- | --- |
+| `discord_reply` | `channelId`, `content`, and at least one of `conversationKey`, `replyToMessageId`, or legacy `messageId`. A conversation key alone posts a normal message. |
+| `discord_send` | Exactly one of `channelId` or `userId`, plus `content` and optional `conversationKey`. |
+| `discord_typing` | `channelId`, optional `conversationKey`. |
+| `discord_history` | `channelId`, optional `limit` (1–100, default 10), optional `conversationKey`. |
+| `discord_react` | `channelId`, `messageId`, `emoji`, optional `conversationKey`. |
+| `discord_send_file` | Exactly one of `channelId` or `userId`, plus `filename`, padded standard `base64`, optional `caption` (up to 2,000 characters), and optional `conversationKey`. |
+| `discord_approve_pairing` | `code` (6-character pairing code shown to an unapproved DM sender). Consumes the unexpired code and adds the user to the SQLite DM allowlist. |
+
+For role-restricted guilds, pass the matching conversation key for every tool so the bridge can recheck the user's current roles. Set `userId` only for an allowlisted or paired DM recipient.
+
+### DM pairing
+
+Static DM allowlists (`DISCORD_DM_USER_ID`, `DISCORD_DM_USER_IDS`, and `allowlist.dmUserIds`) continue to grant immediate DM access. When an unlisted Discord user sends a DM to the bot, the bridge does not call the routine webhook; instead, it replies with a single-use 6-character pairing code valid for 10 minutes (rate-limited to one prompt per minute and five per rolling hour per user, 30 globally per hour). After the sender shares that code with the bridge owner, calling `discord_approve_pairing` with `code` records the user in SQLite (`dm_allowlist`, schema v5) so future DMs, slash commands in DMs, and outbound DM tools stay authorized across restarts. DMs use `routing.defaultBotId` (`primary` in single-bot mode) unless `/ask bot:<name>` selects a specific bot.

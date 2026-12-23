@@ -10,7 +10,7 @@ Show a Discord mention using recent channel context, followed by a proactive rem
 ## Pre-flight
 
 - Supply a test Discord app and Bot token, a test guild and channel, your DM user ID, and any required role ID. Enable Message Content Intent and grant the invite permissions in the test channel. Install the app with `npm run invite-url -- <application-id>` using your actual application ID in place of the placeholder.
-- Supply a Grok Bot Routine Webhook URL and its configured credential if applicable. Set up a compatible Streamable HTTP connector with the separate MCP Bearer token. Configure the routine to use the [README prompt and payload mapping](README.md#3-configure-the-grok-bot-routine-webhook).
+- Supply a Grok Bot Routine Webhook URL and its configured credential if applicable. Set up a compatible Streamable HTTP connector with the separate MCP Bearer token. Configure the routine to use the [routine prompt and payload mapping](docs/CONFIGURATION.md#3-configure-the-grok-bot-routine-webhook).
 - Add the test channel to the guild allowlist and your test account to `dmUserIds`. If a guild role list is present, make sure the test account has an allowed role. Keep `historyLimit` above zero. Seed the game night messages in the test channel and keep the payload synthetic.
 - In the existing DM, run `/remind when:in 1 minute message:Game night starts soon. Bring your party game.` or use an explicit future timestamp with a timezone offset. Verify the routine accepted the request and scheduled the `discord_send` call. Time the recording so the due time falls in seconds 12–20. Do a rehearsal first and wait past the configured per-user cooldown before sending the mention.
 - Check that the reminder callback uses the DM conversation's key, not the guild channel's key. If the routine cannot schedule proactive calls, the second scene is blocked until you configure a routine that can.
@@ -27,7 +27,7 @@ curl -fsS http://127.0.0.1:3030/healthz
 docker compose logs -f ngrok
 ```
 
-Wait until the bridge is healthy, then use `https://<NGROK_DOMAIN>/mcp` with your configured hostname and configure `Authorization: Bearer <MCP_BEARER_TOKEN>` in the connector. Confirm the connector lists all six tools. The bridge registers its slash commands on startup. If you need to run registration separately with the local configuration, use:
+Wait until the bridge is healthy, then use `https://<NGROK_DOMAIN>/mcp` with your configured hostname and configure `Authorization: Bearer <MCP_BEARER_TOKEN>` in the connector. Confirm the connector lists all seven tools, including `discord_approve_pairing`. The bridge registers its slash commands on startup. If you need to run registration separately with the local configuration, use:
 
 ```sh
 npm ci

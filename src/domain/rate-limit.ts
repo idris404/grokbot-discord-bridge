@@ -3,7 +3,6 @@ const hour = 60 * 60 * 1_000;
 interface Run {
   at: number;
   routineId: string;
-  userId: string;
 }
 
 export type RateLimitDecision = "accepted" | "global-limit" | "routine-limit" | "user-cooldown";
@@ -31,7 +30,7 @@ export class SlidingWindowRateLimit {
     if (this.runs.filter((run) => run.routineId === routineId).length >= 200) return "routine-limit";
     if (this.lastUserRuns.has(userId)) return "user-cooldown";
 
-    this.runs.push({ routineId, userId, at: now });
+    this.runs.push({ routineId, at: now });
     this.lastUserRuns.set(userId, now);
     return "accepted";
   }

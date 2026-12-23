@@ -13,7 +13,7 @@ export function chunkMessage(content: string): string[] {
 
   for (const line of content.match(/[^\n]*\n|[^\n]+$/g) ?? []) {
     const delimiter = /^ {0,3}```([\w+.#-]{0,32})[ \t]*\r?\n?$/.exec(line);
-    if (delimiter && line.length <= limit - 4 && (language === undefined || delimiter[1] === "")) {
+    if (delimiter && line.length <= 40 && (language === undefined || delimiter[1] === "")) {
       const nextLanguage = language === undefined ? delimiter[1] : undefined;
       const reserve = nextLanguage === undefined ? 0 : 4;
       if (chunk.length + line.length + reserve > limit) flush();

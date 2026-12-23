@@ -4,16 +4,16 @@
   "private": false,
   "type": "module",
   "engines": {
-    "node": ">=22"
+    "node": ">=22.13"
   },
   "scripts": {
     "typecheck": "tsc --noEmit",
     "lint": "eslint .",
     "test": "vitest run",
     "build": "tsc",
-    "start": "node dist/main/run.js",
-    "register-commands": "tsx src/main/register-commands.ts",
-    "invite-url": "tsx src/main/invite-url.ts"
+    "start": "node --env-file-if-exists=.env dist/main/run.js",
+    "register-commands": "node --env-file-if-exists=.env --import tsx src/main/register-commands.ts",
+    "invite-url": "node --env-file-if-exists=.env --import tsx src/main/invite-url.ts"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",

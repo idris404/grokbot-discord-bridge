@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { once } from "node:events";
 import { serve } from "@hono/node-server";
-import { loadBotsConfig, parseBridgeEnv } from "../adapters/config/bridge-config.js";
+import { loadBridgeConfig } from "../adapters/config/bridge-config.js";
 import { parseMcpEnv } from "../adapters/config/mcp-config.js";
 import { DiscordGateway } from "../adapters/discord/discord-gateway.js";
 import { SqliteRepository } from "../adapters/sqlite/sqlite-repository.js";
@@ -17,9 +17,8 @@ import {
 export const mainLayer = "main";
 
 export async function startBridge(env: Readonly<Record<string, string | undefined>>) {
-  const settings = parseBridgeEnv(env);
+  const { settings, config } = await loadBridgeConfig(env);
   const mcp = parseMcpEnv(env);
-  const config = await loadBotsConfig(settings.BOTS_CONFIG_PATH);
   const chat = new DiscordGateway();
   const clock = { now: Date.now };
   const botIds = Object.keys(config.bots);

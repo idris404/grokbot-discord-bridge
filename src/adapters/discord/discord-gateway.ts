@@ -1,5 +1,5 @@
 import {
-  AttachmentBuilder, ChannelType, Client, DiscordAPIError, Events, GatewayIntentBits, MessageType, Partials,
+  AttachmentBuilder, ChannelType, Client, DiscordAPIError, Events, GatewayIntentBits, MessageFlags, MessageType, Partials,
   RESTJSONErrorCodes, type Channel, type Message,
 } from "discord.js";
 import type { ChatPlatformPort } from "../../application/index.js";
@@ -30,9 +30,11 @@ function displayName(message: Message): string {
 }
 
 function filesOf(message: Message) {
+  const voice = message.flags?.has(MessageFlags.IsVoiceMessage);
   return message.attachments.map((file) => ({
     id: file.id, filename: file.name, sizeBytes: file.size, url: file.url,
     contentType: file.contentType ?? undefined,
+    ...(voice ? { isVoiceMessage: true as const, durationSecs: file.duration ?? undefined } : {}),
   }));
 }
 
@@ -192,7 +194,10 @@ export class DiscordGateway implements ChatPlatformPort {
     const channel = await this.getChannel(location);
     const messages = await channel.messages.fetch({ limit });
     return [...messages.values()].map((message) => {
-      const attachments = selectInboundAttachments(filesOf(message)).map(({ id, filename, contentType }) => ({ id, filename, contentType }));
+      const attachments = selectInboundAttachments(filesOf(message)).map(
+        ({ id, filename, contentType, isVoiceMessage, durationSecs }) =>
+          ({ id, filename, contentType, isVoiceMessage, durationSecs }),
+      );
       return { ...toChatMessage(message), ...(attachments.length ? { attachments } : {}) };
     }).sort((a, b) => a.createdAt - b.createdAt);
   }

@@ -8,6 +8,8 @@ export interface InboundAttachment {
   url: string;
   sizeBytes: number;
   contentType?: string;
+  isVoiceMessage?: true;
+  durationSecs?: number;
 }
 
 export type AttachmentContent =
@@ -48,13 +50,16 @@ export function selectInboundAttachments(
 ): InboundAttachment[] {
   const safe: InboundAttachment[] = [];
   const seen = new Set<string>();
-  for (const { id, filename, url, sizeBytes, contentType } of attachments) {
+  for (const { id, filename, url, sizeBytes, contentType, isVoiceMessage, durationSecs } of attachments) {
     if (seen.has(id) || !Number.isSafeInteger(sizeBytes) || sizeBytes < 0 || sizeBytes > maxInboundAttachmentBytes) continue;
     const safeUrl = safeCdnUrl(url, id);
     if (!safeUrl) continue;
     const mime = contentType?.split(";", 1)[0].trim().toLowerCase();
     safe.push({
       id, filename: sanitizeFilename(filename), url: safeUrl, sizeBytes,
+      ...(isVoiceMessage === true ? { isVoiceMessage } : {}),
+      ...(isVoiceMessage === true && durationSecs !== undefined && Number.isFinite(durationSecs) && durationSecs >= 0
+        ? { durationSecs } : {}),
       ...(/^[a-z0-9][a-z0-9.+-]{0,62}\/[a-z0-9][a-z0-9.+-]{0,62}$/.test(mime ?? "") ? { contentType: mime } : {}),
     });
     seen.add(id);

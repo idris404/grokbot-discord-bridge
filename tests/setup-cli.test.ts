@@ -114,7 +114,7 @@ describe("init wizard", () => {
     const fixtures = discordFixtures(0);
     fixtures["/users/@me/guilds"] = [{ id: roleId, name: "other server" }, { id: guildId, name: "test-server" }];
     fixtures[channelsPath] = [
-      { id: appId, name: "voice", type: 2 },
+      { id: appId, name: "unused-voice-channel", type: 2 },
       { id: roleId, name: "announcements", type: 5 },
       channel,
     ];
@@ -137,7 +137,7 @@ describe("init wizard", () => {
     const output = io.output();
     expect(output).toContain(`client_id=${appId}`);
     expect(output).toContain("Message Content Intent");
-    expect(output).not.toContain("voice");
+    expect(output).not.toContain("unused-voice-channel");
     expect(output).toContain("Discord routine prompt v3");
     expect(output).toContain("conversationKey = conversation.key");
     expect(output).toContain("Streamable HTTP");
@@ -231,7 +231,7 @@ describe("non-interactive init", () => {
     expect(result.routinePrompt).toContain("recap when present");
     for (const instruction of [
       "Discord routine prompt v3", "Only act when addressed", "message.authorName",
-      "message.referencedMessage", "discord_fetch_attachment", "via discord_reply", "conversation.target.replyToMessageId",
+      "message.referencedMessage", "discord_fetch_attachment", "isVoiceMessage", "Never guess what was said", "via discord_reply", "conversation.target.replyToMessageId",
       "1–3 short bubbles", "single content array", "discord_react", "discord_send", "reminder.dueAt",
     ]) expect(result.routinePrompt).toContain(instruction);
     for (const file of ["README.md", "GROKBOT-INSTALL.md"]) {

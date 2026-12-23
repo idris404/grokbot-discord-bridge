@@ -1,0 +1,122 @@
+import {
+  ChannelType, Client, Events, GatewayIntentBits, Partials,
+  type Channel, type Message,
+} from "discord.js";
+import type { ChatPlatformPort } from "../../application/index.js";
+import { chunkMessage, type ChatLocation, type ChatMessage, type InboundMessage } from "../../domain/index.js";
+
+function locationOf(channel: Channel): ChatLocation | undefined {
+  if (channel.type === ChannelType.DM && channel.recipientId) {
+    return { kind: "dm", channelId: channel.id, userId: channel.recipientId };
+  }
+  if (channel.isThread() && channel.parentId) {
+    return {
+      kind: "guild", channelId: channel.id, guildId: channel.guildId, parentChannelId: channel.parentId,
+    };
+  }
+  if (channel.type === ChannelType.GuildText || channel.type === ChannelType.GuildAnnouncement) {
+    return { kind: "guild", channelId: channel.id, guildId: channel.guildId };
+  }
+}
+
+function toChatMessage(message: Message): ChatMessage {
+  return {
+    id: message.id,
+    authorId: message.author.id,
+    content: message.content,
+    createdAt: message.createdTimestamp,
+  };
+}
+
+export class DiscordGateway implements ChatPlatformPort {
+  private readonly client = new Client({
+    intents: [
+      GatewayIntentBits.Guilds,
+      GatewayIntentBits.GuildMessages,
+      GatewayIntentBits.DirectMessages,
+      GatewayIntentBits.MessageContent,
+    ],
+    partials: [Partials.Channel],
+    allowedMentions: { parse: [], repliedUser: false },
+  });
+
+  async connect(
+    token: string,
+    handleMessage: (message: InboundMessage) => Promise<unknown>,
+    onError: () => void,
+  ): Promise<void> {
+    this.client.on(Events.Error, onError);
+    this.client.on(Events.MessageCreate, (message) => {
+      const location = locationOf(message.channel);
+      if (!location) return;
+      const botId = this.client.user?.id;
+      const mentionsBot = botId !== undefined &&
+        (message.content.includes(`<@${botId}>`) || message.content.includes(`<@!${botId}>`)) &&
+        message.mentions.users.has(botId);
+      void handleMessage({
+        ...toChatMessage(message),
+        location,
+        roleIds: message.member ? [...message.member.roles.cache.keys()] : [],
+        mentionsBot,
+        fromBot: message.author.bot || message.system || message.webhookId !== null,
+      }).catch(onError);
+    });
+    try {
+      await this.client.login(token);
+      if (!this.client.isReady()) await new Promise<void>((resolve) => this.client.once(Events.ClientReady, () => resolve()));
+    } catch (error) {
+      this.close();
+      throw error;
+    }
+  }
+
+  close(): void {
+    this.client.destroy();
+  }
+
+  private async getChannel(location: ChatLocation) {
+    const channel = await this.client.channels.fetch(location.channelId);
+    if (!channel || !locationOf(channel) || !channel.isTextBased() || !channel.isSendable()) {
+      throw new Error("Discord channel is unavailable");
+    }
+    return channel;
+  }
+
+  async fetchHistory(location: ChatLocation, limit: number): Promise<readonly ChatMessage[]> {
+    const channel = await this.getChannel(location);
+    const messages = await channel.messages.fetch({ limit });
+    return [...messages.values()].map(toChatMessage).sort((a, b) => a.createdAt - b.createdAt);
+  }
+
+  async getOrCreateThread(message: InboundMessage): Promise<ChatLocation> {
+    const channel = await this.getChannel(message.location);
+    if (channel.isThread()) return message.location;
+    if (channel.type !== ChannelType.GuildText && channel.type !== ChannelType.GuildAnnouncement) {
+      throw new Error("Discord channel cannot start message threads");
+    }
+    const source = await channel.messages.fetch(message.id);
+    // Discord assigns the source message ID to its thread.
+    const existing = await this.client.channels.fetch(source.id).catch(() => null);
+    const thread = existing?.isThread() && existing.parentId === channel.id
+      ? existing
+      : await source.startThread({ name: `Grok • ${source.id}` });
+    const location = locationOf(thread);
+    if (!location) throw new Error("Discord thread is unavailable");
+    return location;
+  }
+
+  async triggerTyping(location: ChatLocation): Promise<void> {
+    const channel = await this.getChannel(location);
+    await channel.sendTyping();
+  }
+
+  async sendMessage(location: ChatLocation, content: string, replyToMessageId?: string): Promise<void> {
+    const channel = await this.getChannel(location);
+    for (const [index, chunk] of chunkMessage(content).entries()) {
+      await channel.send({
+        content: chunk,
+        reply: index === 0 && replyToMessageId ? { messageReference: replyToMessageId, failIfNotExists: true } : undefined,
+      });
+    }
+  }
+}

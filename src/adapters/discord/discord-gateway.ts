@@ -1,9 +1,11 @@
 import {
-  ApplicationIntegrationType, ChannelType, Client, Events, GatewayIntentBits, InteractionContextType,
-  MessageFlags, Partials, type Channel, type ChatInputCommandInteraction, type Message,
+  ChannelType, Client, Events, GatewayIntentBits, Partials, type Channel, type Message,
 } from "discord.js";
-import type { ChatPlatformPort, RotateConversationInput, RotationResult } from "../../application/index.js";
+import type { ChatPlatformPort } from "../../application/index.js";
 import { chunkMessage, type ChatLocation, type ChatMessage, type InboundMessage } from "../../domain/index.js";
+
+import { buildSlashCommands } from "./slash-commands.js";
+import { handleSlashInteraction, type SlashCommandHandlers } from "./slash-handler.js";
 
 function locationOf(channel: Channel): ChatLocation | undefined {
   if (channel.type === ChannelType.DM && channel.recipientId) {
@@ -28,12 +30,6 @@ function toChatMessage(message: Message): ChatMessage {
   };
 }
 
-const rotationFeedback: Record<RotationResult, string> = {
-  rotated: "Started a new Grok conversation.",
-  "no-conversation": "No active conversation here. Send the bot a message first.",
-  denied: "This conversation is not allowed.",
-};
-
 export class DiscordGateway implements ChatPlatformPort {
   private readonly client = new Client({
     intents: [
@@ -50,7 +46,7 @@ export class DiscordGateway implements ChatPlatformPort {
     token: string,
     handleMessage: (message: InboundMessage) => Promise<unknown>,
     onError: () => void,
-    rotateConversation: (input: RotateConversationInput) => Promise<RotationResult>,
+    commands: SlashCommandHandlers,
   ): Promise<void> {
     this.client.on(Events.Error, onError);
     this.client.on(Events.MessageCreate, (message) => {
@@ -69,43 +65,22 @@ export class DiscordGateway implements ChatPlatformPort {
       }).catch(onError);
     });
     this.client.on(Events.InteractionCreate, (interaction) => {
-      if (!interaction.isChatInputCommand() || interaction.commandName !== "new") return;
-      void this.handleNewCommand(interaction, rotateConversation).catch(onError);
+      if (!interaction.isChatInputCommand()) return;
+      void handleSlashInteraction(interaction, async () => {
+        const channel = interaction.channel ?? await this.client.channels.fetch(interaction.channelId);
+        return channel && channel.type !== ChannelType.PrivateThread ? locationOf(channel) : undefined;
+      }, commands).catch(onError);
     });
     try {
       await this.client.login(token);
       if (!this.client.isReady()) await new Promise<void>((resolve) => this.client.once(Events.ClientReady, () => resolve()));
       const application = this.client.application;
       if (!application) throw new Error("Discord application is unavailable");
-      await application.commands.create({
-        name: "new",
-        description: "Start a new Grok conversation",
-        integrationTypes: [ApplicationIntegrationType.GuildInstall],
-        contexts: [InteractionContextType.Guild, InteractionContextType.BotDM],
-      });
+      for (const command of buildSlashCommands()) await application.commands.create(command);
     } catch (error) {
       this.close();
       throw error;
     }
-  }
-
-  private async handleNewCommand(
-    interaction: ChatInputCommandInteraction,
-    rotateConversation: (input: RotateConversationInput) => Promise<RotationResult>,
-  ): Promise<void> {
-    await interaction.deferReply(interaction.inGuild() ? { flags: MessageFlags.Ephemeral } : {});
-    let result: RotationResult;
-    try {
-      const channel = interaction.channel ?? await this.client.channels.fetch(interaction.channelId);
-      const location = channel ? locationOf(channel) : undefined;
-      const member = interaction.member;
-      const roleIds = member ? (Array.isArray(member.roles) ? member.roles : [...member.roles.cache.keys()]) : [];
-      result = location ? await rotateConversation({ location, userId: interaction.user.id, roleIds }) : "denied";
-    } catch (error) {
-      await interaction.editReply("Could not start a new conversation.");
-      throw error;
-    }
-    await interaction.editReply(rotationFeedback[result]);
   }
 
   close(): void {
@@ -144,18 +119,27 @@ export class DiscordGateway implements ChatPlatformPort {
     return [...messages.values()].map(toChatMessage).sort((a, b) => a.createdAt - b.createdAt);
   }
 
-  async getOrCreateThread(message: InboundMessage): Promise<ChatLocation> {
+  async getOrCreateThread(message: InboundMessage, origin: "message" | "command" = "message"): Promise<ChatLocation> {
     const channel = await this.getChannel(message.location);
     if (channel.isThread()) return message.location;
     if (channel.type !== ChannelType.GuildText && channel.type !== ChannelType.GuildAnnouncement) {
       throw new Error("Discord channel cannot start message threads");
+    }
+    const name = `Grok • ${message.id}`;
+    if (origin === "command") {
+      const thread = channel.type === ChannelType.GuildText
+        ? await channel.threads.create({ name, type: ChannelType.PublicThread })
+        : await (await channel.send("Grok conversation")).startThread({ name });
+      const location = locationOf(thread);
+      if (!location) throw new Error("Discord thread is unavailable");
+      return location;
     }
     const source = await channel.messages.fetch(message.id);
     // Discord assigns the source message ID to its thread.
     const existing = await this.client.channels.fetch(source.id).catch(() => null);
     const thread = existing?.isThread() && existing.parentId === channel.id
       ? existing
-      : await source.startThread({ name: `Grok • ${source.id}` });
+      : await source.startThread({ name });
     const location = locationOf(thread);
     if (!location) throw new Error("Discord thread is unavailable");
     return location;

@@ -1,10 +1,11 @@
 import { ChannelType, Client, Events, InteractionContextType, MessageFlags, type ChatInputCommandInteraction } from "discord.js";
 import { expect, it, vi } from "vitest";
+import { buildSlashCommands } from "../src/adapters/discord/slash-commands.js";
 import { DiscordGateway } from "../src/adapters/discord/discord-gateway.js";
 
 it("registers /new and passes Discord identity and roles to the rotation use case", async () => {
   const discord = new DiscordGateway();
-  const register = vi.fn(async () => {});
+  const register = vi.fn<(input: ReturnType<typeof buildSlashCommands>[number]) => Promise<void>>().mockResolvedValue();
   const rotate = vi.fn(async () => "rotated" as const);
   const deferReply = vi.fn(async () => {});
   const editReply = vi.fn(async () => {});
@@ -16,10 +17,15 @@ it("registers /new and passes Discord identity and roles to the rotation use cas
   });
 
   try {
-    await discord.connect("synthetic-token", async () => {}, () => {}, rotate);
-    expect(register).toHaveBeenCalledWith(expect.objectContaining({
-      name: "new", contexts: [InteractionContextType.Guild, InteractionContextType.BotDM],
-    }));
+    await discord.connect("synthetic-token", async () => {}, () => {}, {
+      ask: { execute: async () => "ignored" },
+      remind: { execute: async () => ({ state: "ignored" }) },
+      rotate: { execute: rotate },
+      status: { execute: async () => ({ state: "denied" }) },
+    });
+    const commands = register.mock.calls.map(([command]) => command.toJSON());
+    expect(commands.map(({ name }) => name)).toEqual(["ask", "remind", "new", "status"]);
+    expect(commands[2].contexts).toEqual([InteractionContextType.Guild, InteractionContextType.BotDM]);
 
     const client = login.mock.contexts[0] as Client;
     client.emit(Events.InteractionCreate, {
@@ -36,11 +42,11 @@ it("registers /new and passes Discord identity and roles to the rotation use cas
 
     await vi.waitFor(() => expect(editReply).toHaveBeenCalledWith("Started a new Grok conversation."));
     expect(deferReply).toHaveBeenCalledWith({ flags: MessageFlags.Ephemeral });
-    expect(rotate).toHaveBeenCalledWith({
+    expect(rotate).toHaveBeenCalledWith(expect.objectContaining({
       location: { kind: "guild", guildId: "guild", channelId: "channel" },
       roleIds: ["member"],
       userId: "user",
-    });
+    }));
   } finally {
     discord.close();
     ready.mockRestore();

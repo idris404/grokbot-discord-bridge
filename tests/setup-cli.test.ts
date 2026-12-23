@@ -1,0 +1,248 @@
+import { mkdtemp, readFile, rm, stat, symlink, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { parseEnv } from "node:util";
+import { PermissionFlagsBits } from "discord.js";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import example from "../bots.config.example.json";
+import { channelPermissions } from "../src/adapters/discord/setup-api.js";
+import { runDoctor } from "../src/main/cli/doctor.js";
+import { runInit } from "../src/main/cli/init.js";
+
+const discordApi = "https://discord.com/api/v10";
+const appId = "100000000000000001";
+const guildId = "100000000000000002";
+const channelId = "100000000000000003";
+const roleId = "100000000000000004";
+const botId = "100000000000000005";
+const botToken = "synthetic-discord-token";
+const webhookSecret = "synthetic-routine-#-\"-secret";
+const webhookUrl = "https://routine.example.invalid/hooks/test";
+const publicUrl = "https://bridge.example.invalid/bridge";
+const mcpToken = "synthetic-mcp-test-token-for-local-tests";
+const channel = { id: channelId, name: "bridge-testing", type: 0, permission_overwrites: [] };
+const memberPath = `/guilds/${guildId}/members/${botId}`;
+const channelsPath = `/guilds/${guildId}/channels`;
+const rolesPath = `/guilds/${guildId}/roles`;
+const intent = 1 << 19;
+const permissions = Object.values(channelPermissions).reduce((all, bit) => all | bit, 0n);
+
+let directory: string;
+beforeEach(async () => { directory = await mkdtemp(join(tmpdir(), "grokbot-cli-test-")); });
+afterEach(async () => { await rm(directory, { recursive: true, force: true }); });
+
+function discordFixtures(flags = intent): Record<string, unknown> {
+  return {
+    "/users/@me": { id: botId, bot: true },
+    "/oauth2/applications/@me": { id: appId, flags },
+    "/users/@me/guilds": [{ id: guildId, name: "test-server" }],
+    [channelsPath]: [channel],
+    [memberPath]: { roles: [roleId] },
+    [rolesPath]: [{ id: guildId, permissions: "0" }, { id: roleId, permissions: permissions.toString() }],
+  };
+}
+
+function fakeFetch(discord = discordFixtures(), statuses: Record<string, number> = {}) {
+  const calls: { url: string; method: string; authorization: string | null; redirect?: RequestRedirect }[] = [];
+  const fetcher = vi.fn<typeof fetch>(async (input, options) => {
+    const url = String(input);
+    const method = options?.method ?? "GET";
+    const authorization = new Headers(options?.headers).get("authorization");
+    calls.push({ url, method, authorization, redirect: options?.redirect });
+    if (url.startsWith(discordApi + "/")) {
+      expect(method).toBe("GET");
+      expect(authorization).toBe(`Bot ${botToken}`);
+      expect(options?.redirect).toBe("error");
+      const data = discord[url.slice(discordApi.length)];
+      return data instanceof Response ? data : Response.json(data ?? {}, { status: data === undefined ? 404 : 200 });
+    }
+    expect(authorization).toBeNull();
+    expect(options?.redirect).toBe("manual");
+    const status = statuses[`${method} ${url}`];
+    return new Response(null, { status: status ?? 418 });
+  });
+  return { fetcher, calls };
+}
+
+function fakeIO(...answers: string[]) {
+  const print = vi.fn<(line: string) => void>();
+  const ask = vi.fn<(prompt: string, secret?: boolean) => Promise<string>>(async () => {
+    const answer = answers.shift();
+    if (answer === undefined) throw new Error("Unplanned prompt");
+    return answer;
+  });
+  return { ask, print, output: () => print.mock.calls.flat().join("\n") };
+}
+
+describe("init wizard", () => {
+  it("uses the application ID, selects a text channel, and stores secrets without printing them", async () => {
+    const fixtures = discordFixtures(0);
+    fixtures["/users/@me/guilds"] = [{ id: roleId, name: "other server" }, { id: guildId, name: "test-server" }];
+    fixtures[channelsPath] = [
+      { id: appId, name: "voice", type: 2 },
+      { id: roleId, name: "announcements", type: 5 },
+      channel,
+    ];
+    const { fetcher, calls } = fakeFetch(fixtures);
+    const io = fakeIO(botToken, "2", "2", webhookUrl, webhookSecret, publicUrl + "/");
+    await runInit(io, fetcher, directory);
+    expect(calls.map(({ url }) => url)).toEqual([
+      `${discordApi}/users/@me`, `${discordApi}/oauth2/applications/@me`,
+      `${discordApi}/users/@me/guilds`, `${discordApi}${channelsPath}`,
+    ]);
+    const path = join(directory, ".env");
+    const values = parseEnv(await readFile(path, "utf8"));
+    expect((await stat(path)).mode & 0o777).toBe(0o600);
+    expect(values).toMatchObject({
+      DISCORD_BOT_TOKEN: botToken, DISCORD_APPLICATION_ID: appId, DISCORD_GUILD_ID: guildId,
+      DISCORD_CHANNEL_ID: channelId, ROUTINE_WEBHOOK_URL: webhookUrl, ROUTINE_WEBHOOK_SECRET: webhookSecret,
+      PUBLIC_BASE_URL: publicUrl, MCP_BEARER_TOKEN: expect.stringMatching(/^[0-9a-f]{64}$/),
+    });
+    expect(io.ask.mock.calls.filter(([, secret]) => secret)).toHaveLength(2);
+    const output = io.output();
+    expect(output).toContain(`client_id=${appId}`);
+    expect(output).toContain("Message Content Intent");
+    expect(output).not.toContain("voice");
+    expect(output).toContain("conversationKey = conversation.key");
+    expect(output).toContain("Streamable HTTP");
+    expect(output).toContain(`${publicUrl}/mcp`);
+    expect(output).toContain("Bearer <token>");
+    expect(output).toContain("****");
+    for (const secret of [botToken, webhookSecret, values.MCP_BEARER_TOKEN]) expect(output).not.toContain(secret);
+  });
+
+  it("asks the user to install the bot and lets them skip the webhook and public URL", async () => {
+    const { fetcher } = fakeFetch();
+    fetcher.mockImplementationOnce(async () => Response.json({ id: botId, bot: true }));
+    fetcher.mockImplementationOnce(async () => Response.json({ id: appId, flags: 1 << 18 }));
+    fetcher.mockImplementationOnce(async () => Response.json([]));
+    const io = fakeIO(botToken, "", "1", "1", "", "", "");
+    await runInit(io, fetcher, directory);
+    expect(io.ask.mock.calls.map(([prompt]) => prompt)).toContain("Invite the bot to your server, then press Enter to refresh: ");
+    expect(io.output()).toContain("<public-url>/mcp");
+    expect(io.output()).not.toContain("Message Content Intent");
+    const env = parseEnv(await readFile(join(directory, ".env"), "utf8"));
+    expect(env.ROUTINE_WEBHOOK_URL).toBeUndefined();
+    expect(env.ROUTINE_WEBHOOK_SECRET).toBeUndefined();
+    expect(env.PUBLIC_BASE_URL).toBeUndefined();
+  });
+
+  it("rejects a token Discord returns as unauthorized without writing or printing it", async () => {
+    const { fetcher } = fakeFetch({ "/users/@me": new Response(botToken, { status: 401 }) });
+    const io = fakeIO(botToken);
+    await expect(runInit(io, fetcher, directory)).rejects.toThrow("Check the Bot token");
+    await expect(stat(join(directory, ".env"))).rejects.toMatchObject({ code: "ENOENT" });
+    expect(io.output()).not.toContain(botToken);
+  });
+
+  it.each([false, true])("protects the existing .env (symlink: %s)", async (link) => {
+    const path = join(directory, ".env");
+    const existing = link ? join(directory, "existing.env") : path;
+    await writeFile(existing, "KEEP=this-value\n");
+    if (link) await symlink(existing, path);
+    const { fetcher } = fakeFetch();
+    const io = fakeIO();
+    await expect(runInit(io, fetcher, directory)).rejects.toThrow("An .env file already exists");
+    expect(await readFile(existing, "utf8")).toBe("KEEP=this-value\n");
+    expect(io.ask).not.toHaveBeenCalled();
+    expect(fetcher).not.toHaveBeenCalled();
+  });
+
+  it("does not overwrite a file created while the wizard is open", async () => {
+    const path = join(directory, ".env");
+    const { fetcher } = fakeFetch();
+    const io = fakeIO("1", "1", "", "", "");
+    io.ask.mockImplementationOnce(async () => {
+      await writeFile(path, "KEEP=created-during-setup\n");
+      return botToken;
+    });
+    await expect(runInit(io, fetcher, directory)).rejects.toMatchObject({ code: "EEXIST" });
+    expect(await readFile(path, "utf8")).toBe("KEEP=created-during-setup\n");
+  });
+});
+
+describe("doctor", () => {
+  const env = {
+    DISCORD_BOT_TOKEN: botToken, DISCORD_GUILD_ID: guildId, DISCORD_CHANNEL_ID: channelId,
+    ROUTINE_WEBHOOK_URL: webhookUrl, ROUTINE_WEBHOOK_SECRET: webhookSecret, MCP_BEARER_TOKEN: mcpToken,
+  };
+  const endpoints = {
+    "GET http://127.0.0.1:3030/healthz": 200,
+    [`GET ${publicUrl}/healthz`]: 200,
+    [`GET ${publicUrl}/mcp`]: 401,
+    [`HEAD ${webhookUrl}`]: 204,
+  };
+
+  it("passes Discord permissions, local and public HTTP checks, and probes the webhook without credentials or POST", async () => {
+    const { fetcher, calls } = fakeFetch(discordFixtures(), endpoints);
+    const io = fakeIO();
+    expect(await runDoctor({ ...env, PUBLIC_BASE_URL: publicUrl }, fetcher, io.print, undefined, directory)).toBe(0);
+    expect(io.output()).not.toMatch(/\[(FAIL|WARN)\]/);
+    expect(io.output()).toContain(`Bot is a member of guild ${guildId}`);
+    expect(io.output()).toContain("Public /mcp without authorization returned 401");
+    expect(calls.filter(({ url }) => !url.startsWith(discordApi))).toEqual([
+      { url: "http://127.0.0.1:3030/healthz", method: "GET", authorization: null, redirect: "manual" },
+      { url: `${publicUrl}/healthz`, method: "GET", authorization: null, redirect: "manual" },
+      { url: `${publicUrl}/mcp`, method: "GET", authorization: null, redirect: "manual" },
+      { url: webhookUrl, method: "HEAD", authorization: null, redirect: "manual" },
+    ]);
+    expect(io.output()).not.toContain(webhookSecret);
+    expect(io.output()).not.toContain(botToken);
+    expect(io.output()).not.toContain(mcpToken);
+  });
+
+  it("fails with a hint for unauthorized Discord and still checks HTTP", async () => {
+    const { fetcher } = fakeFetch({ "/users/@me": new Response(null, { status: 401 }) }, endpoints);
+    const io = fakeIO();
+    expect(await runDoctor(env, fetcher, io.print, publicUrl, directory)).toBe(1);
+    expect(io.output()).toContain("[FAIL] Discord could not verify the bot token");
+    expect(io.output()).toContain("Check DISCORD_BOT_TOKEN");
+    expect(io.output()).toContain("[PASS] Local /healthz returned 200");
+  });
+
+  it("fails with instructions for enabling Message Content Intent", async () => {
+    const { fetcher } = fakeFetch(discordFixtures(0), endpoints);
+    const io = fakeIO();
+    expect(await runDoctor(env, fetcher, io.print, publicUrl, directory)).toBe(1);
+    expect(io.output()).toContain("[FAIL] Message Content Intent is disabled");
+    expect(io.output()).toContain("Privileged Gateway Intents");
+  });
+
+  it("uses member overrides after role overrides and warns about thread permissions in inline mode", async () => {
+    const fixtures = discordFixtures();
+    const denied = PermissionFlagsBits.SendMessages | PermissionFlagsBits.CreatePublicThreads | PermissionFlagsBits.SendMessagesInThreads;
+    fixtures[channelsPath] = [{ ...channel, permission_overwrites: [
+      { id: roleId, type: 0, deny: denied.toString(), allow: "0" },
+      { id: botId, type: 1, deny: "0", allow: PermissionFlagsBits.SendMessages.toString() },
+    ] }];
+    const { fetcher } = fakeFetch(fixtures, { ...endpoints, [`HEAD ${webhookUrl}`]: 405 });
+    const io = fakeIO();
+    expect(await runDoctor(env, fetcher, io.print, publicUrl, directory)).toBe(0);
+    expect(io.output()).toContain(`[WARN] Channel ${channelId} is missing CreatePublicThreads, SendMessagesInThreads`);
+    expect(io.output()).toContain("[WARN] Webhook for primary responded to HEAD with 405");
+    expect(await runDoctor({ ...env, DISCORD_REPLY_MODE: "thread" }, fetcher, io.print, publicUrl, directory)).toBe(1);
+  });
+
+  it("uses validated JSON and checks membership while prioritizing the explicit public URL", async () => {
+    await writeFile(join(directory, "bots.config.json"), JSON.stringify(example));
+    const jsonWebhook = example.bots.primary.webhook.url;
+    const { fetcher, calls } = fakeFetch({
+      ...discordFixtures(), [memberPath]: new Response(null, { status: 404 }),
+    }, { ...endpoints, [`HEAD ${jsonWebhook}`]: 200, [`GET ${publicUrl}/mcp`]: 200 });
+    const io = fakeIO();
+    expect(await runDoctor({ ...env, PUBLIC_BASE_URL: "invalid" }, fetcher, io.print, publicUrl, directory)).toBe(1);
+    expect(io.output()).toContain("[FAIL] Could not verify bot membership");
+    expect(io.output()).toContain("[FAIL] Public /mcp without authorization returned 200");
+    expect(calls.some(({ url }) => url === jsonWebhook)).toBe(true);
+    expect(calls.some(({ url }) => url === webhookUrl)).toBe(false);
+  });
+
+  it("reports missing configuration and still checks local health", async () => {
+    const { fetcher } = fakeFetch({}, endpoints);
+    const io = fakeIO();
+    expect(await runDoctor({}, fetcher, io.print, undefined, directory)).toBe(1);
+    expect(io.output()).toContain("[FAIL] Bridge configuration");
+    expect(io.output()).toContain("MCP_BEARER_TOKEN");
+    expect(io.output()).toContain("[PASS] Local /healthz returned 200");
+  });
+});

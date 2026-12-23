@@ -44,8 +44,8 @@ Verify each step before continuing.
 3. Request a webhook-triggered routine owned by this Grok Bot using
    routinePrompt verbatim. Pause for my approval if prompted. Have me copy
    its URL and Bearer key from the routine's Webhook section into private
-   ROUTINE_WEBHOOK_URL and ROUTINE_WEBHOOK_SECRET settings. Leave these secrets to
-   me and skip the test POST.
+   ROUTINE_WEBHOOK_URL and ROUTINE_WEBHOOK_SECRET settings. Never read or
+   print secrets, dump .env, or send a test POST.
 
 4. Ask me to choose local ngrok or paid Railway. For ngrok, have me set
    NGROK_AUTHTOKEN and NGROK_DOMAIN privately, then start the bridge and
@@ -69,7 +69,9 @@ server install authorization, approval cards, and the first DM to me.
 
 The browser-driven setup is still awaiting end-to-end verification. Discord
 may show anti-bot checks. [Manual setup](docs/MANUAL-SETUP.md) is available
-without browser automation. Discord prohibits collecting users' login
-credentials. [Discord Developer Policy](https://support-dev.discord.com/hc/en-us/articles/8563934450327-Discord-Developer-Policy)
+without browser automation. See also [Agent-assisted setup](AGENT-SETUP.md)
+and the [deployment guide](docs/DEPLOY.md).
+
+Discord prohibits collecting users' login credentials. [Discord Developer Policy](https://support-dev.discord.com/hc/en-us/articles/8563934450327-Discord-Developer-Policy)
 
 DM pairing requires a bridge version that provides the approval tool.

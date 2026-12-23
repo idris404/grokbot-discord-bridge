@@ -43,8 +43,8 @@ Verify each step before continuing.
 3. Request a webhook-triggered routine owned by this Grok Bot using
    routinePrompt verbatim. Pause for my approval if prompted. Have me copy
    its URL and Bearer key from the routine's Webhook section into private
-   ROUTINE_WEBHOOK_URL and ROUTINE_WEBHOOK_SECRET settings. Leave these secrets to
-   me and skip the test POST.
+   ROUTINE_WEBHOOK_URL and ROUTINE_WEBHOOK_SECRET settings. Never read or
+   print secrets, dump .env, or send a test POST.
 
 4. Ask me to choose local ngrok or paid Railway. For ngrok, have me set
    NGROK_AUTHTOKEN and NGROK_DOMAIN privately, then start the bridge and

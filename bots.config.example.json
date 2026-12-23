@@ -8,6 +8,7 @@
     }
   },
   "historyLimit": 10,
+  "recapLimit": 10,
   "userCooldownMs": 3000,
   "routing": {
     "channels": { "100000000000000003": "primary" },

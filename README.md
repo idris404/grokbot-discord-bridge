@@ -6,6 +6,10 @@ One Discord app can route conversations in the same server to several Grok Bot r
 
 > **Guided setup.** Paste [AGENT-SETUP.md](AGENT-SETUP.md) into Grok Bot, Claude Code, or Codex for interactive help installing the bridge, configuring Discord and MCP, and verifying your first reply.
 
+## Deployment Options
+
+Run the bridge locally with a [free stable tunnel](docs/TUNNELS.md), or use the [deployment guide](docs/DEPLOY.md) for GHCR images and paid, usage-based Railway and Fly.io hosting.
+
 ## Architecture A
 
 ```mermaid

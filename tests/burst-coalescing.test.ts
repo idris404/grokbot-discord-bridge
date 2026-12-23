@@ -65,7 +65,11 @@ interface SetupOptions {
 }
 
 function setup(options: SetupOptions = {}) {
-  const primaryWebhook = { ...example.bots.primary.webhook, auth: { type: "none" as const }, maxRetries: 0 };
+  const primaryWebhook = {
+    ...example.bots.primary.webhook,
+    auth: { type: "bearer" as const, tokenEnv: "TEST_WEBHOOK_TOKEN" },
+    maxRetries: 0,
+  };
   const config = parseBotsConfig({
     allowlist: {
       dmUserIds: [allowedUser],
@@ -119,6 +123,7 @@ function setup(options: SetupOptions = {}) {
   activeFeedbacks.push(feedback);
   const send = vi.fn<typeof fetch>(async () => new Response(null, { status: 204 }));
   const log = vi.fn<(message: string) => void>();
+  const logError = vi.fn<(message: string) => void>();
   const limiter = new SlidingWindowRateLimit(config.userCooldownMs);
   const botIds = Object.keys(config.bots);
   const fallbacks = new Map<string, string>();
@@ -126,7 +131,7 @@ function setup(options: SetupOptions = {}) {
     if (bot.fallbackBotId) fallbacks.set(id, bot.fallbackBotId);
   }
   const gateway = new DispatchRoutineUseCase(
-    new RoutineWebhookGateway(config.bots, {}, clock, send),
+    new RoutineWebhookGateway(config.bots, { TEST_WEBHOOK_TOKEN: "synthetic-secret-token" }, clock, send),
     clock,
     limiter,
     new Map(botIds.map((id) => [id, config.bots[id].routineId ?? id])),
@@ -140,7 +145,9 @@ function setup(options: SetupOptions = {}) {
   );
   let session = 0;
   const newId = () => `session-${++session}`;
-  const inbound = new HandleInboundMessageUseCase(chat, gateway, repository, clock, config, routing, newId, dmPairing);
+  const inbound = new HandleInboundMessageUseCase(
+    chat, gateway, repository, clock, config, routing, newId, dmPairing, logError,
+  );
   activeInbounds.push(inbound);
   const ask = new AskUseCase(inbound);
   const rotate = new RotateConversationUseCase(repository, routing, config.allowlist, clock, newId);
@@ -149,7 +156,7 @@ function setup(options: SetupOptions = {}) {
     headers: new Headers(init?.headers),
     body: JSON.parse(String(init?.body)),
   }));
-  return { inbound, ask, rotate, chat, send, log, limiter, repository, feedback, payloads, config };
+  return { inbound, ask, rotate, chat, send, log, logError, limiter, repository, feedback, payloads, config };
 }
 
 function guildMsg(
@@ -191,13 +198,14 @@ function dmMsg(
 }
 
 describe("opt-in burst coalescing (conversation.burstWindowMs)", () => {
-  it("keeps default behavior unchanged when burstWindowMs is 0 (immediate dispatch, no burst timer, no messages[])", async () => {
-    const { inbound, feedback, send, payloads } = setup({ burstWindowMs: 0, userCooldownMs: 3_000 });
+  it("keeps default behavior unchanged when burstWindowMs is 0 (immediate dispatch, cooldown active, no burst log)", async () => {
+    const { inbound, feedback, send, logError, payloads } = setup({ burstWindowMs: 0, userCooldownMs: 3_000 });
     expect(await inbound.execute(guildMsg("m1", "<@bot> First"))).toBe("dispatched");
     expect(send).toHaveBeenCalledTimes(1);
     expect(payloads()[0].body).not.toHaveProperty("messages");
     expect(await inbound.execute(guildMsg("m2", "<@bot> Second"))).toBe("rate-limited");
     expect(send).toHaveBeenCalledTimes(1);
+    expect(logError).not.toHaveBeenCalled();
     feedback.close();
     expect(vi.getTimerCount()).toBe(0);
   });
@@ -271,31 +279,40 @@ describe("opt-in burst coalescing (conversation.burstWindowMs)", () => {
     expect(payloads()[0].body.message.id).toBe("d3");
   });
 
-  it("enforces userCooldownMs once per flushed batch (not per buffered follow-up)", async () => {
-    const { inbound, send } = setup({ burstWindowMs: 1_500, userCooldownMs: 3_000 });
+  it("delivers back-to-back batches within userCooldownMs when burstWindowMs > 0 (even when burstWindowMs < userCooldownMs)", async () => {
+    const { inbound, ask, send, logError, payloads } = setup({ burstWindowMs: 1_000, userCooldownMs: 3_000 });
 
-    // Batch 1 starts at t = 10_000, flushes at t = 11_500 -> cooldown active until t = 14_500.
-    const b1a = inbound.execute(dmMsg("b1a", "First batch part 1", { createdAt: 10_000 }));
-    await vi.advanceTimersByTimeAsync(500);
-    const b1b = inbound.execute(dmMsg("b1b", "First batch part 2", { createdAt: 10_500 }));
-    await vi.advanceTimersByTimeAsync(1_000);
+    // Even a slash command right beforehand that starts userCooldownMs does not drop the following burst.
+    expect(await ask.execute({
+      interactionId: "ask-0", userId: allowedUser, roleIds: [], createdAt: 10_000, location: dmLocation,
+    }, "Quick slash")).toBe("dispatched");
+
+    // Batch 1 starts at t = 10_100, flushes at t = 11_100 (well inside 3000 ms cooldown from ask-0).
+    await vi.advanceTimersByTimeAsync(100);
+    const b1a = inbound.execute(dmMsg("b1a", "Batch 1 part 1", { createdAt: 10_100 }));
+    await vi.advanceTimersByTimeAsync(400);
+    const b1b = inbound.execute(dmMsg("b1b", "Batch 1 part 2", { createdAt: 10_500 }));
+    await vi.advanceTimersByTimeAsync(600);
     expect(await Promise.all([b1a, b1b])).toEqual(["dispatched", "dispatched"]);
-    expect(send).toHaveBeenCalledTimes(1);
 
-    // Batch 2 starts at t = 12_000 and flushes at t = 13_500 (< 14_500): blocked by user-cooldown.
-    await vi.advanceTimersByTimeAsync(500);
-    const b2 = inbound.execute(dmMsg("b2", "Too soon after flush", { createdAt: 12_000 }));
-    await vi.advanceTimersByTimeAsync(1_500);
-    expect(await b2).toBe("rate-limited");
-    expect(send).toHaveBeenCalledTimes(1);
-
-    // Batch 3 starts at t = 13_500 and flushes at t = 15_000 (>= 14_500): accepted.
-    const b3a = inbound.execute(dmMsg("b3a", "After cooldown part 1", { createdAt: 13_500 }));
+    // Batch 2 starts 200 ms after Batch 1 flushed and flushes at t = 12_300 (< 11_100 + 3000 ms): still delivered.
     await vi.advanceTimersByTimeAsync(200);
-    const b3b = inbound.execute(dmMsg("b3b", "After cooldown part 2", { createdAt: 13_700 }));
-    await vi.advanceTimersByTimeAsync(1_300);
-    expect(await Promise.all([b3a, b3b])).toEqual(["dispatched", "dispatched"]);
-    expect(send).toHaveBeenCalledTimes(2);
+    const b2a = inbound.execute(dmMsg("b2a", "Batch 2 part 1", { createdAt: 11_300 }));
+    await vi.advanceTimersByTimeAsync(300);
+    const b2b = inbound.execute(dmMsg("b2b", "Batch 2 part 2", { createdAt: 11_600 }));
+    await vi.advanceTimersByTimeAsync(700);
+    expect(await Promise.all([b2a, b2b])).toEqual(["dispatched", "dispatched"]);
+
+    // Single message dispatched through the burst path 100 ms later also succeeds within userCooldownMs.
+    await vi.advanceTimersByTimeAsync(100);
+    const b3 = inbound.execute(dmMsg("b3", "Single follow-up", { createdAt: 12_400 }));
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(await b3).toBe("dispatched");
+
+    expect(send).toHaveBeenCalledTimes(4);
+    expect(logError).not.toHaveBeenCalled();
+    expect(payloads().slice(1).map(({ body }) => (body.messages ?? [body.message]).map((m: { id: string }) => m.id)))
+      .toEqual([["b1a", "b1b"], ["b2a", "b2b"], ["b3"]]);
   });
 
   it("rejects unauthorized DMs, non-allowlisted channels, missing roles, bots, and non-triggers even during an active batch", async () => {
@@ -429,12 +446,15 @@ describe("opt-in burst coalescing (conversation.burstWindowMs)", () => {
     expect(payloads()[1].body.message.id).toBe("new-1");
   });
 
-  it("propagates webhook errors, preserves fallback delivery, and enforces hourly rate limits without losing diagnostics", async () => {
-    // 1. Webhook error rejects all callers in the batch and cancels feedback timers.
-    const failing = setup({ burstWindowMs: 1_000, userCooldownMs: 0, autoReactions: true });
+  it("logs conversation key and message IDs (never content or tokens) on webhook failures after fallback and on hourly budget rejections", async () => {
+    const dmKey = JSON.stringify([dmChannel, allowedUser, "primary"]);
+    const secondaryKey = JSON.stringify([secondChannel, allowedUser, "secondary", "inline"]);
+
+    // 1. Webhook failure with no fallback rejects all callers, cancels feedback, and logs one safe error line.
+    const failing = setup({ burstWindowMs: 1_000, userCooldownMs: 3_000, autoReactions: true });
     failing.send.mockResolvedValueOnce(new Response(null, { status: 500 }));
-    const f1 = failing.inbound.execute(dmMsg("e1", "Part 1", { createdAt: 10_000 }));
-    const f2 = failing.inbound.execute(dmMsg("e2", "Part 2", { createdAt: 10_100 }));
+    const f1 = failing.inbound.execute(dmMsg("e1", "SUPER_SECRET_BODY_1", { createdAt: 10_000 }));
+    const f2 = failing.inbound.execute(dmMsg("e2", "SUPER_SECRET_BODY_2", { createdAt: 10_100 }));
     const settled = Promise.allSettled([f1, f2]);
     await vi.advanceTimersByTimeAsync(1_000);
     const results = await settled;
@@ -443,9 +463,14 @@ describe("opt-in burst coalescing (conversation.burstWindowMs)", () => {
       { status: "rejected", reason: expect.objectContaining({ message: "Routine webhook returned HTTP 500" }) },
     ]);
     expect(vi.getTimerCount()).toBe(0);
+    expect(failing.logError).toHaveBeenCalledTimes(1);
+    expect(failing.logError.mock.calls[0][0]).toContain(dmKey);
+    expect(failing.logError.mock.calls[0][0]).toContain("e1,e2");
+    expect(failing.logError.mock.calls[0][0]).not.toContain("SUPER_SECRET_BODY");
+    expect(failing.logError.mock.calls[0][0]).not.toContain("synthetic-secret-token");
 
-    // 2. Fallback receives the exact same batched payload and idempotency key.
-    const withFallback = setup({ burstWindowMs: 1_000, userCooldownMs: 0, withFallback: true });
+    // 2. Webhook failure when fallback also fails logs once; successful fallback does not log an error.
+    const withFallback = setup({ burstWindowMs: 1_000, userCooldownMs: 3_000, withFallback: true });
     withFallback.send.mockResolvedValueOnce(new Response(null, { status: 503 }));
     withFallback.send.mockResolvedValueOnce(new Response(null, { status: 204 }));
     const fb1 = withFallback.inbound.execute(dmMsg("fb1", "One", { createdAt: 10_000 }));
@@ -459,21 +484,48 @@ describe("opt-in burst coalescing (conversation.burstWindowMs)", () => {
     expect(withFallback.log).toHaveBeenCalledWith(
       "Webhook accepted by fallback bot backup after primary bot primary failed (HTTP 503)",
     );
+    expect(withFallback.logError).not.toHaveBeenCalled();
 
-    // 3. Routine hourly limit (200/h) and global hourly limit (300/h) return "rate-limited".
-    const capped = setup({ burstWindowMs: 1_000, userCooldownMs: 0 });
+    withFallback.send.mockResolvedValueOnce(new Response(null, { status: 503 }));
+    withFallback.send.mockResolvedValueOnce(new Response(null, { status: 502 }));
+    const ff1 = withFallback.inbound.execute(dmMsg("ff1", "PRIVATE_FALLBACK_TEXT", { createdAt: 11_100 }));
+    const ffSettled = Promise.allSettled([ff1]);
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(await ffSettled).toEqual([
+      { status: "rejected", reason: expect.objectContaining({ message: "Routine webhook returned HTTP 503" }) },
+    ]);
+    expect(withFallback.logError).toHaveBeenCalledTimes(1);
+    expect(withFallback.logError.mock.calls[0][0]).toContain(dmKey);
+    expect(withFallback.logError.mock.calls[0][0]).toContain("ff1");
+    expect(withFallback.logError.mock.calls[0][0]).not.toContain("PRIVATE_FALLBACK_TEXT");
+    expect(withFallback.logError.mock.calls[0][0]).not.toContain("synthetic-secret-token");
+
+    // 3. Routine hourly limit (200/h) and global hourly limit (300/h) return "rate-limited" and log undelivered IDs.
+    const capped = setup({ burstWindowMs: 1_000, userCooldownMs: 3_000 });
     for (let i = 0; i < 200; i++) capped.limiter.tryRetry("routine-primary", Date.now());
-    const r1 = capped.inbound.execute(dmMsg("r1", "Over routine cap 1", { createdAt: 10_000 }));
-    const r2 = capped.inbound.execute(dmMsg("r2", "Over routine cap 2", { createdAt: 10_100 }));
+    const r1 = capped.inbound.execute(dmMsg("r1", "SECRET_ROUTINE_1", { createdAt: 10_000 }));
+    const r2 = capped.inbound.execute(dmMsg("r2", "SECRET_ROUTINE_2", { createdAt: 10_100 }));
     await vi.advanceTimersByTimeAsync(1_000);
     expect(await Promise.all([r1, r2])).toEqual(["rate-limited", "rate-limited"]);
     expect(capped.send).not.toHaveBeenCalled();
+    expect(capped.logError).toHaveBeenCalledTimes(1);
+    expect(capped.logError.mock.calls[0][0]).toContain("routine-limit");
+    expect(capped.logError.mock.calls[0][0]).toContain(dmKey);
+    expect(capped.logError.mock.calls[0][0]).toContain("r1,r2");
+    expect(capped.logError.mock.calls[0][0]).not.toContain("SECRET_ROUTINE");
+    expect(capped.logError.mock.calls[0][0]).not.toContain("synthetic-secret-token");
 
     for (let i = 0; i < 100; i++) capped.limiter.tryRetry("routine-secondary", Date.now());
-    const g1 = capped.inbound.execute(guildMsg("g1", "<@bot> Over global cap", { location: secondGuildLocation, createdAt: 11_000 }));
+    const g1 = capped.inbound.execute(guildMsg("g1", "<@bot> SECRET_GLOBAL_1", { location: secondGuildLocation, createdAt: 11_000 }));
     await vi.advanceTimersByTimeAsync(1_000);
     expect(await g1).toBe("rate-limited");
     expect(capped.send).not.toHaveBeenCalled();
+    expect(capped.logError).toHaveBeenCalledTimes(2);
+    expect(capped.logError.mock.calls[1][0]).toContain("global-limit");
+    expect(capped.logError.mock.calls[1][0]).toContain(secondaryKey);
+    expect(capped.logError.mock.calls[1][0]).toContain("g1");
+    expect(capped.logError.mock.calls[1][0]).not.toContain("SECRET_GLOBAL");
+    expect(capped.logError.mock.calls[1][0]).not.toContain("synthetic-secret-token");
   });
 
   it("flushes buffered messages immediately on shutdown without losing data or leaking timers", async () => {

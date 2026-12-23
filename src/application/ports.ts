@@ -1,6 +1,9 @@
 import type { ChatLocation, ChatMessage, Conversation, InboundMessage } from "../domain/index.js";
 
 export interface ChatPlatformPort {
+  resolveLocation(channelId: string): Promise<ChatLocation | undefined>;
+  getMemberRoleIds(guildId: string, userId: string): Promise<readonly string[]>;
+  addReaction(location: ChatLocation, messageId: string, emoji: string): Promise<void>;
   fetchHistory(location: ChatLocation, limit: number): Promise<readonly ChatMessage[]>;
   getOrCreateThread(message: InboundMessage): Promise<ChatLocation>;
   triggerTyping(location: ChatLocation): Promise<void>;
@@ -17,6 +20,7 @@ export interface AgentGatewayPort {
 }
 
 export interface ConversationRepositoryPort {
+  find(key: string): Promise<Conversation | undefined>;
   getOrCreate(key: string, create: () => Promise<Conversation>): Promise<Conversation>;
 }
 

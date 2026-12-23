@@ -4,6 +4,10 @@ import type { Conversation } from "../../domain/index.js";
 export class InMemoryConversationRepository implements ConversationRepositoryPort {
   private readonly conversations = new Map<string, Promise<Conversation>>();
 
+  async find(key: string): Promise<Conversation | undefined> {
+    return this.conversations.get(key);
+  }
+
   getOrCreate(key: string, create: () => Promise<Conversation>): Promise<Conversation> {
     const existing = this.conversations.get(key);
     if (existing) return existing;

@@ -3,6 +3,22 @@ import type { ChatLocation, ChatMessage, InboundMessage } from "../../src/domain
 
 export class FakeChatPlatform implements ChatPlatformPort {
   readonly calls: { action: string; channelId: string; value?: unknown }[] = [];
+  readonly locations = new Map<string, ChatLocation>();
+  readonly memberRoles = new Map<string, readonly string[]>();
+
+  async resolveLocation(channelId: string): Promise<ChatLocation | undefined> {
+    this.calls.push({ action: "resolve", channelId });
+    return this.locations.get(channelId);
+  }
+
+  async getMemberRoleIds(guildId: string, userId: string): Promise<readonly string[]> {
+    return this.memberRoles.get(JSON.stringify([guildId, userId])) ?? [];
+  }
+
+  async addReaction(location: ChatLocation, messageId: string, emoji: string): Promise<void> {
+    this.calls.push({ action: "react", channelId: location.channelId, value: { messageId, emoji } });
+  }
+
   history: readonly ChatMessage[] = [];
 
   async fetchHistory(location: ChatLocation, limit: number): Promise<readonly ChatMessage[]> {

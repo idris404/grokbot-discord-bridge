@@ -296,7 +296,8 @@ describe("doctor", () => {
     const { fetcher, calls } = fakeFetch(discordFixtures(), endpoints);
     const io = fakeIO();
     expect(await runDoctor({ ...env, PUBLIC_BASE_URL: publicUrl }, fetcher, io.print, undefined, directory)).toBe(0);
-    expect(io.output()).not.toMatch(/\[(FAIL|WARN)\]/);
+    expect(io.output()).not.toContain("[FAIL]");
+    expect(io.output()).not.toContain("[WARN] Channel");
     expect(io.output()).toContain(`Bot is a member of guild ${guildId}`);
     expect(io.output()).toContain("Local /mcp authenticated initialize succeeded");
     expect(io.output()).toContain("Public /mcp without authorization returned 401");
@@ -312,6 +313,28 @@ describe("doctor", () => {
     expect(io.output()).not.toContain(webhookSecret);
     expect(io.output()).not.toContain(botToken);
     expect(io.output()).not.toContain(mcpToken);
+  });
+
+  it.each([204, 301, 404, 429, 503])("warns without failing when the webhook responds with %i", async (status) => {
+    const { fetcher, calls } = fakeFetch(discordFixtures(), { ...endpoints, [`HEAD ${webhookUrl}`]: status });
+    const io = fakeIO();
+
+    expect(await runDoctor(env, fetcher, io.print, publicUrl, directory)).toBe(0);
+    expect(io.output()).toContain(`[WARN] Webhook for primary responded to HEAD with ${status} — Reachable, delivery not verifiable.`);
+    expect(calls.filter(({ url }) => url === webhookUrl)).toEqual([
+      { url: webhookUrl, method: "HEAD", authorization: null, redirect: "manual" },
+    ]);
+  });
+
+  it("fails when the webhook does not respond", async () => {
+    const { fetcher } = fakeFetch(discordFixtures(), {
+      ...endpoints,
+      [`HEAD ${webhookUrl}`]: () => { throw new TypeError("fetch failed"); },
+    });
+    const io = fakeIO();
+
+    expect(await runDoctor(env, fetcher, io.print, publicUrl, directory)).toBe(1);
+    expect(io.output()).toContain("[FAIL] Webhook for primary returned no response to HEAD");
   });
 
   it("fails with a hint for unauthorized Discord and still checks HTTP", async () => {
@@ -335,7 +358,8 @@ describe("doctor", () => {
     }, { ...endpoints, [`HEAD ${example.bots.primary.webhook.url}`]: 204 });
     const io = fakeIO();
     expect(await runDoctor(env, fetcher, io.print, publicUrl, directory)).toBe(0);
-    expect(io.output()).not.toMatch(/\[(FAIL|WARN)\]/);
+    expect(io.output()).not.toContain("[FAIL]");
+    expect(io.output()).not.toContain("[WARN] Channel");
     expect(io.output()).toContain(`Channel ${channelId} permissions are set`);
     expect(io.output()).toContain(`Channel ${anotherChannel} permissions are set`);
     expect(io.output()).not.toContain(voiceChannel);

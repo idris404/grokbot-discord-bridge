@@ -46,7 +46,7 @@ describe("Discord message chunker", () => {
     const code = "x".repeat(5_000);
     const chunks = chunkMessage(`\`\`\`ts\n${code}\n\`\`\``);
     expect(chunks).toHaveLength(3);
-    expect(chunks.every((chunk) => chunk.length <= 2_000 && chunk.startsWith("\`\`\`ts\n") && chunk.endsWith("\n\`\`\`"))).toBe(true);
+    expect(chunks.every((chunk) => chunk.length <= 2_000 && chunk.startsWith("```ts\n") && chunk.endsWith("\n```"))).toBe(true);
     expect(chunks.map((chunk) => chunk.slice(6, -4)).join("")).toBe(code);
   });
 });

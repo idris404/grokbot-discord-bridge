@@ -12,7 +12,7 @@ import {
 import { createMcpApp } from "../adapters/mcp/http-server.js";
 import {
   AddReactionUseCase, ApproveDmPairingUseCase, AskUseCase, AuthorizeOutboundTarget, ChallengeDmPairingUseCase,
-  ConversationFeedback, DispatchRoutineUseCase, FetchHistoryUseCase, HandleInboundMessageUseCase, MultiBotRoutingUseCase, RemindUseCase,
+  ConversationFeedback, DispatchRoutineUseCase, FetchAttachmentUseCase, FetchHistoryUseCase, HandleInboundMessageUseCase, MultiBotRoutingUseCase, RemindUseCase,
   RotateConversationUseCase, StatusUseCase, SendFileUseCase, SendProactiveMessageUseCase, SendReplyUseCase,
   TriggerTypingUseCase,
 } from "../application/index.js";
@@ -64,6 +64,7 @@ export async function startBridge(env: Readonly<Record<string, string | undefine
     ),
     send: new SendProactiveMessageUseCase(chat, authorize),
     sendFile: new SendFileUseCase(chat, authorize),
+    fetchAttachment: new FetchAttachmentUseCase(chat, authorize),
     history: new FetchHistoryUseCase(chat, authorize),
     typing: new TriggerTypingUseCase(chat, authorize),
     react: new AddReactionUseCase(chat, authorize),

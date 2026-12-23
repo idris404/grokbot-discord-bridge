@@ -10,6 +10,10 @@ export interface InboundAttachment {
   contentType?: string;
 }
 
+export type AttachmentContent =
+  | { type: "image"; mimeType: string; bytes: Uint8Array }
+  | { type: "text"; text: string };
+
 export interface OutboundFile {
   filename: string;
   bytes: Uint8Array;

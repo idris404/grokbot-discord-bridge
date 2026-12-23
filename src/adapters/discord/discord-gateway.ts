@@ -7,6 +7,7 @@ import {
   chunkMessage, selectInboundAttachments, type ChatLocation, type ChatMessage, type InboundMessage, type OutboundFile,
 } from "../../domain/index.js";
 
+import { readAttachment } from "./read-attachment.js";
 import { buildSlashCommands } from "./slash-commands.js";
 import { handleSlashInteraction, type SlashCommandHandlers } from "./slash-handler.js";
 
@@ -28,7 +29,14 @@ function displayName(message: Message): string {
   return message.member?.nickname ?? message.author.globalName ?? message.author.username;
 }
 
-function toChatMessage(message: Message): ChatMessage {
+function filesOf(message: Message) {
+  return message.attachments.map((file) => ({
+    id: file.id, filename: file.name, sizeBytes: file.size, url: file.url,
+    contentType: file.contentType ?? undefined,
+  }));
+}
+
+function toChatMessage(message: Message) {
   return {
     id: message.id,
     authorId: message.author.id,
@@ -81,10 +89,7 @@ export class DiscordGateway implements ChatPlatformPort {
       const mentionsBot = botId !== undefined &&
         (message.content.includes(`<@${botId}>`) || message.content.includes(`<@!${botId}>`)) &&
         message.mentions.users.has(botId);
-      const attachments = selectInboundAttachments(message.attachments.map((file) => ({
-        id: file.id, filename: file.name, sizeBytes: file.size, url: file.url,
-        contentType: file.contentType ?? undefined,
-      })));
+      const attachments = selectInboundAttachments(filesOf(message));
       void handleMessage({
         ...toChatMessage(message),
         location,
@@ -157,6 +162,14 @@ export class DiscordGateway implements ChatPlatformPort {
     await message.react(emoji);
   }
 
+  async fetchAttachment(location: ChatLocation, messageId: string, attachmentId: string) {
+    const channel = await this.getChannel(location);
+    // Refresh signed URLs from Discord, never from tool arguments or a cached message.
+    const message = await channel.messages.fetch({ message: messageId, force: true, cache: false });
+    if (message.id !== messageId || message.channelId !== location.channelId) throw new Error("Message unavailable");
+    return readAttachment(location.channelId, filesOf(message), attachmentId);
+  }
+
   async fetchReference(location: ChatLocation, id: string) {
     try {
       const channel = await this.getChannel(location);
@@ -178,7 +191,10 @@ export class DiscordGateway implements ChatPlatformPort {
   async fetchHistory(location: ChatLocation, limit: number): Promise<readonly ChatMessage[]> {
     const channel = await this.getChannel(location);
     const messages = await channel.messages.fetch({ limit });
-    return [...messages.values()].map(toChatMessage).sort((a, b) => a.createdAt - b.createdAt);
+    return [...messages.values()].map((message) => {
+      const attachments = selectInboundAttachments(filesOf(message)).map(({ id, filename, contentType }) => ({ id, filename, contentType }));
+      return { ...toChatMessage(message), ...(attachments.length ? { attachments } : {}) };
+    }).sort((a, b) => a.createdAt - b.createdAt);
   }
 
   async getOrCreateThread(message: InboundMessage, origin: "message" | "command" = "message"): Promise<ChatLocation> {

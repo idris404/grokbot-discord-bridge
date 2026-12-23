@@ -61,6 +61,8 @@ Discord installation, approval cards, and the first DM to me.
 
 Run locally with a free stable tunnel or use a paid hosting option such as Railway or Fly.io.
 
+**Deploy on Railway (paid)** · Button placeholder until public launch. [Railway template specification](docs/DEPLOY.md#deploy-on-railway-template-and-button-paid-usage-based-option).
+
 | Guide | Covers |
 | --- | --- |
 | [Manual setup](docs/MANUAL-SETUP.md) | Discord installation, bridge startup, MCP, and DM pairing |

@@ -12,7 +12,7 @@ import {
 import { createMcpApp } from "../adapters/mcp/http-server.js";
 import {
   AddReactionUseCase, ApproveDmPairingUseCase, AskUseCase, AuthorizeOutboundTarget, ChallengeDmPairingUseCase,
-  DispatchRoutineUseCase, FetchHistoryUseCase, HandleInboundMessageUseCase, MultiBotRoutingUseCase, RemindUseCase,
+  ConversationFeedback, DispatchRoutineUseCase, FetchHistoryUseCase, HandleInboundMessageUseCase, MultiBotRoutingUseCase, RemindUseCase,
   RotateConversationUseCase, StatusUseCase, SendFileUseCase, SendProactiveMessageUseCase, SendReplyUseCase,
   TriggerTypingUseCase,
 } from "../application/index.js";
@@ -32,6 +32,7 @@ export async function startBridge(env: Readonly<Record<string, string | undefine
   const routing = new MultiBotRoutingUseCase(config.routing, botIds);
   const webhook = new RoutineWebhookGateway(config.bots, env, clock);
   const conversations = SqliteRepository.open(settings.SQLITE_PATH);
+  const feedback = new ConversationFeedback(chat, config.conversation);
   const gateway = new DispatchRoutineUseCase(
     webhook,
     clock,
@@ -39,6 +40,7 @@ export async function startBridge(env: Readonly<Record<string, string | undefine
     new Map(botIds.map((id) => [id, config.bots[id].routineId ?? id])),
     { bots: fallbacks, log: (message) => console.info(message) },
     { repository: conversations, limit: config.recapLimit },
+    feedback,
   );
   const rotate = new RotateConversationUseCase(conversations, routing, config.allowlist, clock, randomUUID);
   const dmPairing = new ChallengeDmPairingUseCase(
@@ -56,7 +58,9 @@ export async function startBridge(env: Readonly<Record<string, string | undefine
     allowedIps: mcp.MCP_ALLOWED_IPS,
     allowedOrigins: mcp.MCP_ALLOWED_ORIGINS,
   }, {
-    reply: new SendReplyUseCase(chat, authorize, config.recapLimit > 0 ? { repository: conversations, clock } : undefined),
+    reply: new SendReplyUseCase(
+      chat, authorize, config.recapLimit > 0 ? { repository: conversations, clock } : undefined, feedback,
+    ),
     send: new SendProactiveMessageUseCase(chat, authorize),
     sendFile: new SendFileUseCase(chat, authorize),
     history: new FetchHistoryUseCase(chat, authorize),
@@ -80,10 +84,12 @@ export async function startBridge(env: Readonly<Record<string, string | undefine
     const server = serve({ fetch: app.fetch, hostname: mcp.MCP_HOST, port: mcp.MCP_PORT });
     if (!server.listening) await once(server, "listening");
     return () => {
+      feedback.close();
       chat.close();
       server.close(() => conversations.close());
     };
   } catch (error) {
+    feedback.close();
     chat.close();
     conversations.close();
     throw error;

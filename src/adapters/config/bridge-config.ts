@@ -60,6 +60,8 @@ const botsSchema = z.strictObject({
     guilds: z.record(discordIdSchema, guildPolicy),
   }),
   conversation: z.strictObject({
+    typingTimeoutSeconds: z.number().int().min(1).max(600).default(120),
+    autoReactions: z.boolean().default(false),
     replyToBotTrigger: z.boolean().default(false),
     replyWindowMinutes: z.number().int().min(1).max(1440).default(30),
     replyChannelIds: z.array(discordIdSchema).optional(),

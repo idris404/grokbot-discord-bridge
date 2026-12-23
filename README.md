@@ -4,6 +4,8 @@
 
 One Discord app can route conversations in the same server to several Grok Bot routines. Pick a bot explicitly with `/ask bot:<name>`, or configure routes by channel, role, and default bot. The bridge applies fail-closed allowlists for guilds, channels, configured roles, and DM users.
 
+> **Guided setup.** Paste [AGENT-SETUP.md](AGENT-SETUP.md) into Grok Bot, Claude Code, or Codex for interactive help installing the bridge, configuring Discord and MCP, and verifying your first reply.
+
 ## Architecture A
 
 ```mermaid

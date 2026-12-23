@@ -1,5 +1,8 @@
 # Manual setup
 
+Use this fallback if Grok Bot has no browser, Discord blocks automation,
+a check cannot be cleared, or you prefer to create the app yourself.
+
 For interactive assistance, see [AGENT-SETUP.md](../AGENT-SETUP.md). For settings, see [Configuration](CONFIGURATION.md).
 
 Run locally on an always-on machine with a [free stable tunnel](TUNNELS.md), or see the [deployment guide](DEPLOY.md) for GHCR images and paid, usage-based Railway and Fly.io hosting.
@@ -57,8 +60,8 @@ and channel selection in place of any previous plural lists.
 
 ## 1. Create and install a Discord app manually
 
-1. Create an application in the [Discord Developer Portal](https://discord.com/developers/applications). Copy the **Application ID** and get the **Bot token** from the app's Bot settings. Use a test server and an account that can install the app there. [Discord application setup](https://docs.discord.com/developers/quick-start/getting-started)
-2. Enable **Message Content Intent** on the Bot page. The bridge requests the Guilds, Guild Messages, Direct Messages, and Message Content Gateway intents. [Discord Gateway intent settings](https://docs.discord.com/developers/events/gateway#privileged-intents)
+1. Create an application in the [Discord Developer Portal](https://discord.com/developers/applications). Make sure the app has a bot user and **Guild Install** is enabled. Copy the **Application ID** and enter the **Bot token** privately in the hidden wizard prompt or the bridge host's mode-600 `.env`. Reset a deployed bot's token only if you intend to rotate it. Use a test server and an account that can install the app there. [Discord application setup](https://docs.discord.com/developers/quick-start/getting-started)
+2. Enable and save **Message Content Intent** under **Privileged Gateway Intents** on the Bot page. The bridge requests the Guilds, Guild Messages, Direct Messages, and Message Content Gateway intents. [Discord Gateway intent settings](https://docs.discord.com/developers/events/gateway#privileged-intents)
 3. With Node 24 or later, install dependencies and generate the server invite. Replace the sample application ID with yours.
 
    ```sh

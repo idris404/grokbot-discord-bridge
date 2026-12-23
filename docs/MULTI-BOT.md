@@ -34,7 +34,9 @@ and set `SUPPORT_WEBHOOK_SECRET` in addition to `ROUTINE_WEBHOOK_SECRET`.
 }
 ```
 
-Keep the relevant channels in `allowlist.guilds`. For a new conversation,
+List the relevant `channelIds` in each `allowlist.guilds` entry. To allow every
+channel and thread in a guild, use `"channelIds": "*"` or omit `channelIds`.
+For a new conversation,
 `/ask bot:<name>` takes precedence over channel routes, then role routes, then
 the default. In this example, the channel route wins in the listed channel.
 The support role can select the support routine in other allowlisted channels

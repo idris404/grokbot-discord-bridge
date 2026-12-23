@@ -10,7 +10,7 @@ One Discord app can route conversations in the same server to several Grok Bot r
 
 ## Deployment Options
 
-Run the bridge locally with a [free stable tunnel](docs/TUNNELS.md), or use the [deployment guide](docs/DEPLOY.md) for GHCR images and paid, usage-based Railway and Fly.io hosting.
+Run the bridge locally for free on an always-on machine with a [free stable tunnel](docs/TUNNELS.md), or use the [deployment guide](docs/DEPLOY.md) for GHCR images and **paid, usage-based** [Deploy on Railway template/button](docs/DEPLOY.md#deploy-on-railway-template-and-button-paid-usage-based-option) and Fly.io hosting.
 
 ## Architecture A
 
@@ -96,14 +96,17 @@ you supply a replacement. It rewrites dotenv formatting and uses one guild
 and channel selection in place of any previous plural lists.
 
 Once the bridge is running, run `node dist/main/cli.js doctor`. The checklist
-checks Discord configuration and access, the local health endpoint, and
-webhook reachability via HEAD. It exits with status 1 when a required check
-fails. Set `PUBLIC_BASE_URL` in `.env` or run
+checks Discord configuration and access, the local health endpoint, an
+authenticated MCP `initialize` handshake against local `/mcp` (using
+`MCP_BEARER_TOKEN` without ever printing it), and webhook reachability via
+HEAD. It exits with status 1 when a required check fails. Set
+`PUBLIC_BASE_URL` in `.env` or run
 `node dist/main/cli.js doctor --public-url https://bridge.example.invalid` to
-also test public health and confirm that the public MCP endpoint returns 401
-without authorization. The webhook probe sends no credentials and never
-triggers a routine with POST. Missing thread permissions are warnings in
-inline-only mode.
+also test public health, confirm that the public MCP endpoint returns 401
+without authorization, and verify an authenticated MCP `initialize` handshake
+over public HTTPS. The webhook probe sends no credentials and never triggers
+a routine with POST. Missing thread permissions are warnings in inline-only
+mode.
 
 ## 1. Create and install a Discord app manually
 
@@ -342,6 +345,9 @@ Static DM allowlists (`DISCORD_DM_USER_ID`, `DISCORD_DM_USER_IDS`, and `allowlis
 
 ## Roadmap (Post-MVP)
 
-- **Join Discord voice channels.** The current MVP handles Discord text channels, threads, and DMs.
+See [docs/ROADMAP.md](docs/ROADMAP.md) for post-MVP explorations (not built):
+
+- **P2 — Local `stdio` MCP on the host box to drop the public tunnel (exploration, not built).** Investigate running MCP over local `stdio` / IPC when an agent runtime shares the bridge machine, while keeping Streamable HTTP for hosted remote Grok Bot routines.
+- **Join Discord voice channels (not built).** The current MVP handles Discord text channels, threads, and DMs.
 
 See [DEMO.md](DEMO.md) for the 20-second walkthrough, [NOTES.md](NOTES.md) for design and verification, and the [PR #3 test guide](docs/E2E-TEST.md) for that earlier branch's payload and setup.

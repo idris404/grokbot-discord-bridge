@@ -49,9 +49,18 @@ For zero-JSON mode, leave `BOTS_CONFIG_PATH` unset and omit `bots.config.json`. 
 3. Add the zero-JSON runtime settings in **Variables**. Set both `PORT=3030` for Railway's health check and `MCP_PORT=3030` for the bridge listener, plus `MCP_HOST=0.0.0.0`. Keep **Build** free of runtime secrets. [Railway health check port](https://docs.railway.com/deployments/healthchecks)
 4. Under **Networking**, generate a public domain and select target port 3030. Deploy after the volume and variables are set. Use `https://<app>.up.railway.app/mcp` with the actual domain Railway assigned to the service. [Railway public networking](https://docs.railway.com/networking/public-networking)
 
-### Wiring a reusable Railway Template
+### Deploy on Railway template and button (paid, usage-based option)
 
-In the Railway workspace's template editor, add the GitHub-backed bridge service, the `/data` volume, and public networking for port 3030. Preconfigure the runtime port and storage settings above. Mark `DISCORD_BOT_TOKEN`, `DISCORD_GUILD_ID`, `DISCORD_CHANNEL_ID`, `ROUTINE_WEBHOOK_URL`, and `ROUTINE_WEBHOOK_SECRET` as deployer inputs. Set the default for `MCP_BEARER_TOKEN` to `${{secret(32)}}` in the template editor so each deployment gets its own generated token. The expression is a template function. For a manually created service, paste an actual generated token into the variable field. Keep the template private if it depends on private source access or private image credentials. [Railway template creation and variable functions](https://docs.railway.com/templates/create)
+> **Paid option.** Deploying on Railway is a **paid, usage-based option**. Always-on container compute and the required `/data` persistent volume accrue usage charges; promotional or trial credits do not provide a permanently free always-on Discord Gateway host. For a free setup, run the bridge on your own machine with [ngrok's free static dev domain or Tailscale Funnel](TUNNELS.md).
+
+In your Railway workspace's template editor, add the GitHub-backed bridge service (using [`railway.json`](../railway.json) for the `Dockerfile` build, `/healthz` health check, `numReplicas: 1`, `ON_FAILURE` restarts, and `sleepApplication: false`), attach a `/data` volume, and enable public networking on port `3030`. Preconfigure `SQLITE_PATH=/data/bridge.sqlite`, `RAILWAY_RUN_UID=0`, `PORT=3030`, `MCP_PORT=3030`, and `MCP_HOST=0.0.0.0`. Mark `DISCORD_BOT_TOKEN`, `DISCORD_GUILD_ID`, `DISCORD_CHANNEL_ID`, `ROUTINE_WEBHOOK_URL`, and `ROUTINE_WEBHOOK_SECRET` as required deployer inputs (with `DISCORD_DM_USER_ID` optional). Set the template default for `MCP_BEARER_TOKEN` to `${{secret(32)}}` so each deployment generates an independent bearer secret; for a manually created service, paste an actual generated token instead. Keep the template private if it relies on private source or registry credentials. [Railway template creation and variable functions](https://docs.railway.com/templates/create)
+
+If you publish your own template in Railway and embed a **Deploy on Railway** button in internal or fork documentation, label it explicitly as a **paid, usage-based option** and substitute your template's code for `<your-template-code>` (this repository intentionally publishes no official hosted Railway account or template referral link):
+
+```markdown
+<!-- Paid, usage-based hosting option (compute + persistent /data volume charges apply) -->
+[![Deploy on Railway (Paid, usage-based)](https://railway.com/button.svg)](https://railway.com/deploy/<your-template-code>)
+```
 
 ## Fly.io — paid, usage-based
 
@@ -80,4 +89,4 @@ Keep `auto_stop_machines = "off"` so a quiet public endpoint does not stop the D
 
 ## Verify the deployment
 
-Ask for `GET /healthz` on the generated HTTPS domain and confirm HTTP 200. An unauthenticated `GET /mcp` should return 401. Configure the Grok Bot connector for **Streamable HTTP** at that domain's `/mcp` path and enter the private bridge token in `Authorization`, either raw or prefixed with `Bearer `. Confirm the connector lists the MCP tools, then send a test mention in the allowlisted Discord channel and verify the reply. [Preflight and first mention](../AGENT-SETUP.md#step-6--run-doctor-then-try-the-first-live-mention)
+Run `node dist/main/cli.js doctor --public-url 'https://<your-public-domain>'` (with the deployment's `MCP_BEARER_TOKEN` and configuration in `.env` or the container environment). `doctor` confirms HTTP 200 on `/healthz`, HTTP 401 on unauthenticated `GET /mcp`, and a passing authenticated `POST /mcp` JSON-RPC `initialize` handshake using `MCP_BEARER_TOKEN` without ever printing the bearer secret. Configure the Grok Bot connector for **Streamable HTTP** at that domain's `/mcp` path and enter the private bridge token in `Authorization`, either raw or prefixed with `Bearer `. Confirm the connector lists the MCP tools, then send a test mention in the allowlisted Discord channel and verify the reply. [Preflight and first mention](../AGENT-SETUP.md#step-6--run-doctor-then-try-the-first-live-mention)

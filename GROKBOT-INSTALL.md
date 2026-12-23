@@ -20,7 +20,7 @@ Verify each step before continuing.
    I used an existing .env. Ask for guild or channel IDs if needed. Use
    --all-channels only with my approval. If init returns invite_required,
    give me the invite URL, wait for me to install the app, and rerun init.
-   Keep the routinePrompt and connector details from the JSON result.
+   Keep the v3 routinePrompt and connector details from the JSON result.
 
 3. Request a webhook-triggered routine owned by this Grok Bot using
    routinePrompt verbatim. Pause for my approval if prompted. Have me copy
@@ -47,6 +47,8 @@ Verify each step before continuing.
 Report what you verified. Leave account creation, credential entry,
 Discord installation, approval cards, and the first DM to me.
 ```
+
+For an existing routine, copy [routine prompt v3](docs/CONFIGURATION.md#routine-prompt-v3) after upgrading the bridge and refreshing the connector's tool list. The prompt uses display names, quoted context, short message lists and optional reactions. Replies without a mention and automatic reactions stay off by default.
 
 For manual steps, see [Agent-assisted setup](AGENT-SETUP.md) and the
 [deployment guide](docs/DEPLOY.md). DM pairing requires a bridge version

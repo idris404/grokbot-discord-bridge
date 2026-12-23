@@ -19,7 +19,7 @@ Verify each step before continuing.
    I used an existing .env. Ask for guild or channel IDs if needed. Use
    --all-channels only with my approval. If init returns invite_required,
    give me the invite URL, wait for me to install the app, and rerun init.
-   Keep the routinePrompt and connector details from the JSON result.
+   Keep the v3 routinePrompt and connector details from the JSON result.
 
 3. Request a webhook-triggered routine owned by this Grok Bot using
    routinePrompt verbatim. Pause for my approval if prompted. Have me copy
@@ -54,7 +54,7 @@ Discord installation, approval cards, and the first DM to me.
 ## What it does
 
 - Routes Discord mentions, DMs, and slash commands to configured Grok Bot routines, with per-server, channel, role, and DM allowlists.
-- Supports inline replies and threads, conversation context, reminders, file uploads, and reactions.
+- Supports inline replies, threads, short message lists, typing, reminders, file uploads, and reactions.
 - Uses SQLite to retain conversation mappings and DM approvals across restarts.
 
 ## Go further

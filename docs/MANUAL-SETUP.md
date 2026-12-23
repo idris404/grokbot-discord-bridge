@@ -106,7 +106,7 @@ In a Grok Bot connector that supports custom request headers, select **Streamabl
 
 | MCP tool | Inputs |
 | --- | --- |
-| `discord_reply` | `channelId`, `content`, and at least one of `conversationKey`, `replyToMessageId`, or legacy `messageId`. A conversation key alone posts a normal message. |
+| `discord_reply` | `channelId`, `content` (a string or [1–5 short messages](CONFIGURATION.md#multi-message-replies)), and at least one of `conversationKey`, `replyToMessageId`, or legacy `messageId`. Only the first message uses the optional reference. |
 | `discord_send` | Exactly one of `channelId` or `userId`, plus `content` and optional `conversationKey`. |
 | `discord_typing` | `channelId`, optional `conversationKey`. |
 | `discord_history` | `channelId`, optional `limit` (1–100, default 10), optional `conversationKey`. |

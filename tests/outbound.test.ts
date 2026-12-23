@@ -2,8 +2,9 @@ import { describe, expect, it } from "vitest";
 import { InMemoryConversationRepository } from "../src/adapters/in-memory/conversation-repository.js";
 import {
   AddReactionUseCase, AuthorizeOutboundTarget, FetchHistoryUseCase, OutboundAccessDeniedError,
-  SendProactiveMessageUseCase, SendReplyUseCase, TriggerTypingUseCase,
+  SendFileUseCase, SendProactiveMessageUseCase, SendReplyUseCase, TriggerTypingUseCase,
 } from "../src/application/index.js";
+import { maxOutboundFileBytes } from "../src/domain/index.js";
 import { FakeChatPlatform } from "./fakes/chat-platform.js";
 
 function setup() {
@@ -12,6 +13,7 @@ function setup() {
   chat.locations.set("channel", { kind: "guild", channelId: "channel", guildId: "guild" });
   chat.locations.set("other", { kind: "guild", channelId: "other", guildId: "guild" });
   chat.locations.set("dm", { kind: "dm", channelId: "dm", userId: "user" });
+  chat.dmChannels.set("user", { kind: "dm", channelId: "dm", userId: "user" });
   const authorize = new AuthorizeOutboundTarget(chat, conversations, {
     dmUserIds: ["user"],
     guilds: { guild: { channelIds: ["channel"], roleIds: ["member"] } },
@@ -69,6 +71,63 @@ describe("outbound use cases", () => {
     const { chat, authorize } = setup();
     await expect(new SendReplyUseCase(chat, authorize).execute({ channelId: "dm", content: "hello" })).rejects.toThrow("reference");
     await expect(new FetchHistoryUseCase(chat, authorize).execute({ channelId: "dm", limit: 101 })).rejects.toThrow(RangeError);
+    expect(chat.calls).toEqual([]);
+  });
+});
+
+describe("proactive DM delivery and file uploads", () => {
+  it("checks the recipient before opening a DM and refuses a mismatched Discord recipient", async () => {
+    const { chat, authorize } = setup();
+    const send = new SendProactiveMessageUseCase(chat, authorize);
+    await expect(send.execute({ userId: "blocked", content: "should not send" })).rejects.toBeInstanceOf(OutboundAccessDeniedError);
+    expect(chat.calls).toEqual([]);
+    await send.execute({ userId: "user", content: "reminder" });
+    expect(chat.calls).toMatchObject([
+      { action: "open-dm", channelId: "user" },
+      { action: "send", channelId: "dm", value: { content: "reminder" } },
+    ]);
+    chat.dmChannels.set("user", { kind: "dm", userId: "other", channelId: "other-dm" });
+    await expect(send.execute({ userId: "user", content: "blocked" })).rejects.toBeInstanceOf(OutboundAccessDeniedError);
+    expect(chat.calls.filter(({ action }) => action === "send")).toHaveLength(1);
+  });
+
+  it("validates an existing conversation against the recipient before opening the DM", async () => {
+    const { chat, authorize, conversations } = setup();
+    await conversations.getOrCreate("dm-key", async () => ({
+      key: "dm-key", conversationId: "id", botId: "bot", userId: "user",
+      target: { kind: "dm", channelId: "dm", userId: "user" },
+    }));
+    const send = new SendProactiveMessageUseCase(chat, authorize);
+    await expect(send.execute({ userId: "user", content: "blocked", conversationKey: "unknown" }))
+      .rejects.toBeInstanceOf(OutboundAccessDeniedError);
+    expect(chat.calls).toEqual([]);
+    await send.execute({ userId: "user", content: "ok", conversationKey: "dm-key" });
+    expect(chat.calls.at(-1)?.action).toBe("send");
+  });
+
+  it("uploads a sanitized file by channel or recipient, using the same allowlist", async () => {
+    const { chat, authorize } = setup();
+    const send = new SendFileUseCase(chat, authorize);
+    const bytes = new Uint8Array([0, 255]);
+    await send.execute({ channelId: "dm", file: { filename: "../sample.bin", bytes }, content: "caption" });
+    await send.execute({ userId: "user", file: { filename: "../sample.bin", bytes } });
+    await expect(send.execute({ channelId: "other", file: { filename: "sample.bin", bytes } })).rejects.toBeInstanceOf(OutboundAccessDeniedError);
+    await expect(send.execute({ userId: "blocked", file: { filename: "sample.bin", bytes } })).rejects.toBeInstanceOf(OutboundAccessDeniedError);
+    expect(chat.calls.filter(({ action }) => action === "file")).toEqual([
+      { action: "file", channelId: "dm", value: { file: { filename: "sample.bin", bytes }, content: "caption" } },
+      { action: "file", channelId: "dm", value: { file: { filename: "sample.bin", bytes }, content: undefined } },
+    ]);
+  });
+
+  it("rejects empty or oversized uploads and oversized captions before resolving Discord", async () => {
+    const { chat, authorize } = setup();
+    const send = new SendFileUseCase(chat, authorize);
+    for (const size of [0, maxOutboundFileBytes + 1]) {
+      await expect(send.execute({ userId: "user", file: { filename: "sample.bin", bytes: new Uint8Array(size) } })).rejects.toThrow(RangeError);
+    }
+    await expect(send.execute({
+      userId: "user", file: { filename: "sample.bin", bytes: new Uint8Array([1]) }, content: "x".repeat(2_001),
+    })).rejects.toThrow(RangeError);
     expect(chat.calls).toEqual([]);
   });
 });

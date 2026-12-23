@@ -61,7 +61,8 @@ describe("Discord invite URL", () => {
     expect(url.searchParams.get("scope")?.split(" ")).toEqual(["bot", "applications.commands"]);
     expect(BigInt(url.searchParams.get("permissions") ?? 0)).toEqual(
       PermissionFlagsBits.ViewChannel | PermissionFlagsBits.ReadMessageHistory | PermissionFlagsBits.SendMessages
-        | PermissionFlagsBits.SendMessagesInThreads | PermissionFlagsBits.CreatePublicThreads | PermissionFlagsBits.AddReactions,
+        | PermissionFlagsBits.SendMessagesInThreads | PermissionFlagsBits.CreatePublicThreads
+        | PermissionFlagsBits.AddReactions | PermissionFlagsBits.AttachFiles,
     );
   });
 

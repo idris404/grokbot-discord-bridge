@@ -1,10 +1,15 @@
-import { isAllowed, type Allowlist, type ChatLocation } from "../domain/index.js";
+import {
+  discordMessageLimit, isAllowed, prepareOutboundFile,
+  type Allowlist, type ChatLocation, type OutboundFile, type ProactiveTarget,
+} from "../domain/index.js";
 import type { ChatPlatformPort, ConversationRepositoryPort } from "./ports.js";
 
 export interface OutboundTarget {
   channelId: string;
   conversationKey?: string;
 }
+
+type ProactiveOutboundTarget = ProactiveTarget & { conversationKey?: string };
 
 export class OutboundAccessDeniedError extends Error {
   constructor() {
@@ -19,11 +24,25 @@ export class AuthorizeOutboundTarget {
     private readonly allowlist: Allowlist,
   ) {}
 
-  async execute({ channelId, conversationKey }: OutboundTarget): Promise<ChatLocation> {
-    const location = await this.chat.resolveLocation(channelId);
-    if (!location || location.channelId !== channelId) throw new OutboundAccessDeniedError();
-
+  async execute({ channelId, userId, conversationKey }: ProactiveOutboundTarget): Promise<ChatLocation> {
+    if ((channelId === undefined) === (userId === undefined)) throw new OutboundAccessDeniedError();
     const conversation = conversationKey === undefined ? undefined : await this.conversations.find(conversationKey);
+    if (conversationKey !== undefined && !conversation) throw new OutboundAccessDeniedError();
+
+    let location: ChatLocation | undefined;
+    if (userId !== undefined) {
+      if (!this.allowlist.dmUserIds.includes(userId) || (conversation && (
+        conversation.target.kind !== "dm" || conversation.userId !== userId
+      ))) throw new OutboundAccessDeniedError();
+
+      location = await this.chat.openDm(userId);
+      if (location?.kind !== "dm" || location.userId !== userId) throw new OutboundAccessDeniedError();
+    } else if (channelId !== undefined) {
+      location = await this.chat.resolveLocation(channelId);
+      if (location?.channelId !== channelId) throw new OutboundAccessDeniedError();
+    }
+    if (!location) throw new OutboundAccessDeniedError();
+
     if (conversationKey !== undefined && (
       !conversation ||
       conversation.target.channelId !== location.channelId ||
@@ -63,7 +82,7 @@ export class SendReplyUseCase {
 export class SendProactiveMessageUseCase {
   constructor(private readonly chat: ChatPlatformPort, private readonly authorize: AuthorizeOutboundTarget) {}
 
-  async execute(input: OutboundTarget & { content: string }): Promise<void> {
+  async execute(input: ProactiveOutboundTarget & { content: string }): Promise<void> {
     if (!input.content.trim()) throw new Error("Message content is required");
     const location = await this.authorize.execute(input);
     await this.chat.sendMessage(location, input.content);
@@ -97,5 +116,19 @@ export class AddReactionUseCase {
   async execute(input: OutboundTarget & { messageId: string; emoji: string }): Promise<void> {
     const location = await this.authorize.execute(input);
     await this.chat.addReaction(location, input.messageId, input.emoji);
+  }
+}
+
+export class SendFileUseCase {
+  constructor(private readonly chat: ChatPlatformPort, private readonly authorize: AuthorizeOutboundTarget) {}
+
+  async execute(input: ProactiveOutboundTarget & { file: OutboundFile; content?: string }): Promise<void> {
+    const content = input.content;
+    if (content !== undefined && (!content.trim() || content.length > discordMessageLimit)) {
+      throw new RangeError("File caption must contain text and fit in one Discord message");
+    }
+    const file = prepareOutboundFile(input.file);
+    const location = await this.authorize.execute(input);
+    await this.chat.sendFile(location, file, content);
   }
 }

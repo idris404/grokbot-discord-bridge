@@ -1,8 +1,10 @@
 import {
-  ChannelType, Client, Events, GatewayIntentBits, Partials, type Channel, type Message,
+  AttachmentBuilder, ChannelType, Client, Events, GatewayIntentBits, Partials, type Channel, type Message,
 } from "discord.js";
 import type { ChatPlatformPort } from "../../application/index.js";
-import { chunkMessage, type ChatLocation, type ChatMessage, type InboundMessage } from "../../domain/index.js";
+import {
+  chunkMessage, selectInboundAttachments, type ChatLocation, type ChatMessage, type InboundMessage, type OutboundFile,
+} from "../../domain/index.js";
 
 import { buildSlashCommands } from "./slash-commands.js";
 import { handleSlashInteraction, type SlashCommandHandlers } from "./slash-handler.js";
@@ -50,18 +52,28 @@ export class DiscordGateway implements ChatPlatformPort {
   ): Promise<void> {
     this.client.on(Events.Error, onError);
     this.client.on(Events.MessageCreate, (message) => {
-      const location = locationOf(message.channel);
+      const fromBot = message.author.bot || message.system || message.webhookId !== null;
+      const location = locationOf(message.channel) ?? (
+        message.channel.type === ChannelType.DM && !fromBot
+          ? { kind: "dm", channelId: message.channelId, userId: message.author.id } as const
+          : undefined
+      );
       if (!location) return;
       const botId = this.client.user?.id;
       const mentionsBot = botId !== undefined &&
         (message.content.includes(`<@${botId}>`) || message.content.includes(`<@!${botId}>`)) &&
         message.mentions.users.has(botId);
+      const attachments = selectInboundAttachments(message.attachments.map((file) => ({
+        id: file.id, filename: file.name, sizeBytes: file.size, url: file.url,
+        contentType: file.contentType ?? undefined,
+      })));
       void handleMessage({
         ...toChatMessage(message),
         location,
         roleIds: message.member ? [...message.member.roles.cache.keys()] : [],
         mentionsBot,
-        fromBot: message.author.bot || message.system || message.webhookId !== null,
+        fromBot,
+        ...(attachments.length ? { attachments } : {}),
       }).catch(onError);
     });
     this.client.on(Events.InteractionCreate, (interaction) => {
@@ -93,6 +105,18 @@ export class DiscordGateway implements ChatPlatformPort {
       throw new Error("Discord channel is unavailable");
     }
     return channel;
+  }
+
+  async openDm(userId: string): Promise<ChatLocation | undefined> {
+    return locationOf(await this.client.users.createDM(userId));
+  }
+
+  async sendFile(location: ChatLocation, file: OutboundFile, content?: string): Promise<void> {
+    const channel = await this.getChannel(location);
+    await channel.send({
+      content,
+      files: [new AttachmentBuilder(Buffer.from(file.bytes), { name: file.filename })],
+    });
   }
 
   async resolveLocation(channelId: string): Promise<ChatLocation | undefined> {

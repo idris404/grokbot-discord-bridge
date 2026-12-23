@@ -42,6 +42,20 @@ describe("routine webhook adapter", () => {
     expect(JSON.parse(String(options?.body))).toEqual({ text: "hello", recent: request.history, route: request.conversation });
   });
 
+  it("passes the inline message reference in the mapped conversation target", async () => {
+    const { gateway, send } = setup({ payload: { message: "text", context: "recent", conversation: "route", messageFormat: "text" } });
+    const target = { kind: "guild", channelId: "channel", guildId: "guild" } as const;
+    await gateway.dispatch({
+      ...request,
+      conversation: { ...request.conversation, target },
+      message: { ...request.message, location: target },
+      replyToMessageId: request.message.id,
+    });
+    expect(JSON.parse(String(send.mock.calls[0][1]?.body)).route.target).toEqual({
+      ...target, replyToMessageId: request.message.id,
+    });
+  });
+
   it("includes structured reminder metadata in the configured conversation field", async () => {
     const { gateway, send } = setup({ payload: { message: "text", context: "recent", conversation: "route", messageFormat: "text" } });
     const reminder = {

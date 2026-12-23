@@ -17,6 +17,7 @@ export interface AgentDispatchRequest {
   message: InboundMessage;
   history: readonly ChatMessage[];
   receivedAt: number;
+  replyToMessageId?: string;
   reminder?: Reminder;
   beforeRetry?: () => void;
 }

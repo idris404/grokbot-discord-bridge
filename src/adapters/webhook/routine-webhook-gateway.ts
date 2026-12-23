@@ -58,7 +58,7 @@ export class RoutineWebhookGateway implements AgentGatewayPort {
   }
 
   async dispatch(request: AgentDispatchRequest): Promise<void> {
-    const { conversation, message, history, reminder } = request;
+    const { conversation, message, history, reminder, replyToMessageId } = request;
     const route = this.routes.get(conversation.botId);
     if (!route) throw new Error("No webhook configured for this bot");
 
@@ -71,7 +71,11 @@ export class RoutineWebhookGateway implements AgentGatewayPort {
         ? message.content
         : { id: message.id, authorId: message.authorId, content: message.content, createdAt: message.createdAt },
       [payload.context]: history,
-      [payload.conversation]: reminder ? { ...conversation, reminder } : conversation,
+      [payload.conversation]: {
+        ...conversation,
+        ...(replyToMessageId === undefined ? {} : { target: { ...conversation.target, replyToMessageId } }),
+        ...(reminder ? { reminder } : {}),
+      },
       ...(message.attachments?.length ? { [attachmentsField]: message.attachments } : {}),
     });
     const idempotencyKey = createHash("sha256").update(JSON.stringify([conversation.key, message.id])).digest("hex");

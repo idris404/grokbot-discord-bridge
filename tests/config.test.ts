@@ -5,8 +5,17 @@ import { loadBotsConfig, parseBotsConfig, parseBridgeEnv } from "../src/adapters
 describe("bridge configuration", () => {
   it("loads the placeholder example and validates its routes", async () => {
     const config = await loadBotsConfig("bots.config.example.json");
+    expect(config.bots.primary.replyMode).toBe("inline");
     expect(config.routing.defaultBotId).toBe("primary");
     expect(Object.keys(config.bots)).toEqual(["primary", "secondary"]);
+  });
+
+  it("accepts a per-bot thread opt-in and rejects unknown reply modes", () => {
+    const configWithMode = (replyMode: string) => ({
+      ...example, bots: { ...example.bots, primary: { ...example.bots.primary, replyMode } },
+    });
+    expect(parseBotsConfig(configWithMode("thread")).bots.primary.replyMode).toBe("thread");
+    expect(() => parseBotsConfig(configWithMode("unknown"))).toThrow("Invalid bots configuration (bots)");
   });
 
   it("requires a token other than the example placeholder and provides a default path", () => {

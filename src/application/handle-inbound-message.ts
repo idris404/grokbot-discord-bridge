@@ -16,7 +16,11 @@ export class HandleInboundMessageUseCase {
     private readonly gateway: AgentGatewayPort,
     private readonly conversations: ConversationRepositoryPort,
     private readonly clock: ClockPort,
-    private readonly settings: { allowlist: Allowlist; historyLimit: number },
+    private readonly settings: {
+      allowlist: Allowlist;
+      historyLimit: number;
+      bots?: Readonly<Record<string, { replyMode: "inline" | "thread" }>>;
+    },
     private readonly routing: MultiBotRoutingUseCase,
     private readonly newConversationId: () => string,
   ) {}
@@ -47,7 +51,11 @@ export class HandleInboundMessageUseCase {
     if (!botId) return "ignored";
 
     const receivedAt = this.clock.now();
-    const key = conversationKeyFor(location, message.authorId, botId);
+    const isGuildChannel = location.kind === "guild" && location.parentChannelId === undefined;
+    const inline = isGuildChannel && source === "message" && this.settings.bots?.[botId]?.replyMode !== "thread";
+    const startThread = isGuildChannel && !inline;
+    // The parent-channel key may already point to a thread created by an earlier release or a slash command.
+    const key = conversationKeyFor(location, message.authorId, botId, inline ? "inline" : undefined);
     let history: readonly ChatMessage[] = [];
     if (location.kind === "guild") {
       if (source === "message") await this.chat.triggerTyping(location);
@@ -59,13 +67,15 @@ export class HandleInboundMessageUseCase {
       }
     }
 
-    const existing = await this.conversations.findByTarget(location.channelId, message.authorId, botId);
+    const existing = startThread
+      ? undefined
+      : await this.conversations.findByTarget(location.channelId, message.authorId, botId);
     const conversation = existing ?? await this.conversations.getOrCreate(key, async () => ({
       key,
       conversationId: this.newConversationId(),
       botId,
       userId: message.authorId,
-      target: location.kind === "guild" ? await this.chat.getOrCreateThread(message, source) : location,
+      target: startThread ? await this.chat.getOrCreateThread(message, source) : location,
     }));
     if (conversation.historySince !== undefined) {
       const historySince = conversation.historySince;
@@ -83,7 +93,9 @@ export class HandleInboundMessageUseCase {
       : message;
     try {
       await this.gateway.dispatch({
-        conversation, message: outboundMessage, history, receivedAt, ...(reminder ? { reminder } : {}),
+        conversation, message: outboundMessage, history, receivedAt,
+        ...(inline ? { replyToMessageId: message.id } : {}),
+        ...(reminder ? { reminder } : {}),
       });
     } catch (error) {
       if (error instanceof RoutineRateLimitError) return "rate-limited";

@@ -7,3 +7,4 @@ dist/
 *.sqlite
 coverage/
 .DS_Store
+bots.config.json

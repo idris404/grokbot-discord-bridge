@@ -1,0 +1,33 @@
+{
+  "allowlist": {
+    "dmUserIds": ["100000000000000001"],
+    "guilds": {
+      "100000000000000002": {
+        "channelIds": ["100000000000000003"],
+        "roleIds": ["100000000000000004"]
+      }
+    }
+  },
+  "historyLimit": 10,
+  "routing": {
+    "channels": { "100000000000000003": "primary" },
+    "roles": { "100000000000000004": "secondary" },
+    "defaultBotId": "primary"
+  },
+  "bots": {
+    "primary": {
+      "webhook": {
+        "url": "https://example.invalid/primary",
+        "auth": { "type": "bearer", "tokenEnv": "PRIMARY_WEBHOOK_TOKEN" },
+        "payload": { "message": "message", "context": "history", "conversation": "conversation" }
+      }
+    },
+    "secondary": {
+      "webhook": {
+        "url": "https://example.invalid/secondary",
+        "auth": { "type": "none" },
+        "payload": { "message": "text", "context": "context", "conversation": "thread" }
+      }
+    }
+  }
+}

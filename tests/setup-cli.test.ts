@@ -6,8 +6,15 @@ import { PermissionFlagsBits } from "discord.js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import example from "../bots.config.example.json";
 import { channelPermissions } from "../src/adapters/discord/setup-api.js";
+import { InMemoryConversationRepository } from "../src/adapters/in-memory/conversation-repository.js";
+import { createMcpApp } from "../src/adapters/mcp/http-server.js";
+import {
+  AddReactionUseCase, AuthorizeOutboundTarget, FetchHistoryUseCase,
+  SendFileUseCase, SendProactiveMessageUseCase, SendReplyUseCase, TriggerTypingUseCase,
+} from "../src/application/index.js";
 import { runDoctor } from "../src/main/cli/doctor.js";
 import { runInit } from "../src/main/cli/init.js";
+import { FakeChatPlatform } from "./fakes/chat-platform.js";
 
 const discordApi = "https://discord.com/api/v10";
 const appId = "100000000000000001";
@@ -42,12 +49,26 @@ function discordFixtures(flags = intent): Record<string, unknown> {
   };
 }
 
-function fakeFetch(discord = discordFixtures(), statuses: Record<string, number> = {}) {
+const mcpInitializeResult = {
+  jsonrpc: "2.0",
+  id: 1,
+  result: {
+    protocolVersion: "2025-03-26",
+    capabilities: { tools: {} },
+    serverInfo: { name: "grokbot-discord-bridge", version: "0.1.0" },
+  },
+};
+
+function fakeFetch(
+  discord = discordFixtures(),
+  statuses: Record<string, number | Response | (() => Response)> = {},
+) {
   const calls: { url: string; method: string; authorization: string | null; redirect?: RequestRedirect }[] = [];
   const fetcher = vi.fn<typeof fetch>(async (input, options) => {
     const url = String(input);
     const method = options?.method ?? "GET";
-    const authorization = new Headers(options?.headers).get("authorization");
+    const headers = new Headers(options?.headers);
+    const authorization = headers.get("authorization");
     calls.push({ url, method, authorization, redirect: options?.redirect });
     if (url.startsWith(discordApi + "/")) {
       expect(method).toBe("GET");
@@ -56,10 +77,21 @@ function fakeFetch(discord = discordFixtures(), statuses: Record<string, number>
       const data = discord[url.slice(discordApi.length)];
       return data instanceof Response ? data : Response.json(data ?? {}, { status: data === undefined ? 404 : 200 });
     }
-    expect(authorization).toBeNull();
     expect(options?.redirect).toBe("manual");
-    const status = statuses[`${method} ${url}`];
-    return new Response(null, { status: status ?? 418 });
+    const configured = statuses[`${method} ${url}`];
+    if (method === "POST" && url.endsWith("/mcp")) {
+      expect(authorization).toBe(`Bearer ${mcpToken}`);
+      expect(headers.get("accept")).toContain("application/json");
+      expect(headers.get("accept")).toContain("text/event-stream");
+      expect(JSON.parse(String(options?.body))).toMatchObject({ jsonrpc: "2.0", method: "initialize" });
+      if (typeof configured === "function") return configured();
+      if (configured instanceof Response) return configured;
+      return Response.json(mcpInitializeResult, { status: configured ?? 200 });
+    }
+    expect(authorization).toBeNull();
+    if (typeof configured === "function") return configured();
+    if (configured instanceof Response) return configured;
+    return new Response(null, { status: configured ?? 418 });
   });
   return { fetcher, calls };
 }
@@ -260,17 +292,21 @@ describe("doctor", () => {
     [`HEAD ${webhookUrl}`]: 204,
   };
 
-  it("passes Discord permissions, local and public HTTP checks, and probes the webhook without credentials or POST", async () => {
+  it("passes Discord permissions, local and public HTTP/MCP initialize checks, and probes the webhook without credentials or POST", async () => {
     const { fetcher, calls } = fakeFetch(discordFixtures(), endpoints);
     const io = fakeIO();
     expect(await runDoctor({ ...env, PUBLIC_BASE_URL: publicUrl }, fetcher, io.print, undefined, directory)).toBe(0);
     expect(io.output()).not.toMatch(/\[(FAIL|WARN)\]/);
     expect(io.output()).toContain(`Bot is a member of guild ${guildId}`);
+    expect(io.output()).toContain("Local /mcp authenticated initialize succeeded");
     expect(io.output()).toContain("Public /mcp without authorization returned 401");
+    expect(io.output()).toContain("Public /mcp authenticated initialize succeeded");
     expect(calls.filter(({ url }) => !url.startsWith(discordApi))).toEqual([
       { url: "http://127.0.0.1:3030/healthz", method: "GET", authorization: null, redirect: "manual" },
+      { url: "http://127.0.0.1:3030/mcp", method: "POST", authorization: `Bearer ${mcpToken}`, redirect: "manual" },
       { url: `${publicUrl}/healthz`, method: "GET", authorization: null, redirect: "manual" },
       { url: `${publicUrl}/mcp`, method: "GET", authorization: null, redirect: "manual" },
+      { url: `${publicUrl}/mcp`, method: "POST", authorization: `Bearer ${mcpToken}`, redirect: "manual" },
       { url: webhookUrl, method: "HEAD", authorization: null, redirect: "manual" },
     ]);
     expect(io.output()).not.toContain(webhookSecret);
@@ -349,5 +385,61 @@ describe("doctor", () => {
     expect(io.output()).toContain("[FAIL] Bridge configuration");
     expect(io.output()).toContain("MCP_BEARER_TOKEN");
     expect(io.output()).toContain("[PASS] Local /healthz returned 200");
+    expect(io.output()).toContain("[FAIL] Local /mcp authenticated initialize skipped");
+  });
+
+  it("completes authenticated MCP initialize against the real Streamable HTTP server and fails on token mismatch without printing secrets", async () => {
+    const chat = new FakeChatPlatform();
+    const conversations = new InMemoryConversationRepository();
+    const authorize = new AuthorizeOutboundTarget(chat, conversations, { dmUserIds: [], guilds: {} });
+    const app = createMcpApp({ bearerToken: mcpToken }, {
+      reply: new SendReplyUseCase(chat, authorize),
+      send: new SendProactiveMessageUseCase(chat, authorize),
+      sendFile: new SendFileUseCase(chat, authorize),
+      history: new FetchHistoryUseCase(chat, authorize),
+      typing: new TriggerTypingUseCase(chat, authorize),
+      react: new AddReactionUseCase(chat, authorize),
+    });
+
+    const baseFetch = fakeFetch(discordFixtures(), { [`HEAD ${webhookUrl}`]: 204 }).fetcher;
+    const realMcpFetcher: typeof fetch = async (input, init) => {
+      const url = String(input);
+      if (url.startsWith("http://127.0.0.1:3030/") || url.startsWith(publicUrl + "/")) {
+        const path = url.endsWith("/healthz") ? "/healthz" : "/mcp";
+        return app.request(path, init);
+      }
+      return baseFetch(input, init);
+    };
+
+    const okIo = fakeIO();
+    expect(await runDoctor({ ...env, PUBLIC_BASE_URL: publicUrl }, realMcpFetcher, okIo.print, undefined, directory)).toBe(0);
+    expect(okIo.output()).toContain("[PASS] Local /mcp authenticated initialize succeeded");
+    expect(okIo.output()).toContain("[PASS] Public /mcp authenticated initialize succeeded");
+    expect(okIo.output()).not.toContain(mcpToken);
+
+    const wrongToken = "wrong-synthetic-mcp-bearer-token-value-123456";
+    const failIo = fakeIO();
+    expect(await runDoctor({ ...env, MCP_BEARER_TOKEN: wrongToken, PUBLIC_BASE_URL: publicUrl }, realMcpFetcher, failIo.print, undefined, directory)).toBe(1);
+    expect(failIo.output()).toContain("[FAIL] Local /mcp authenticated initialize returned 401");
+    expect(failIo.output()).toContain("[FAIL] Public /mcp authenticated initialize returned 401");
+    expect(failIo.output()).not.toContain(mcpToken);
+    expect(failIo.output()).not.toContain(wrongToken);
+  });
+
+  it("fails on invalid MCP initialize payloads or echoed error bodies and refuses cleartext non-loopback HTTP", async () => {
+    const { fetcher, calls } = fakeFetch(discordFixtures(), {
+      ...endpoints,
+      "GET http://bridge.example.invalid/healthz": 200,
+      "GET http://bridge.example.invalid/mcp": 401,
+      "POST http://127.0.0.1:3030/mcp": () => new Response(JSON.stringify({
+        jsonrpc: "2.0", id: 1, error: { code: -32600, message: `Echoed ${mcpToken}` },
+      }), { status: 200, headers: { "content-type": "application/json" } }),
+    });
+    const io = fakeIO();
+    expect(await runDoctor(env, fetcher, io.print, "http://bridge.example.invalid", directory)).toBe(1);
+    expect(io.output()).toContain("[FAIL] Local /mcp authenticated initialize returned an invalid MCP initialize payload");
+    expect(io.output()).toContain("[FAIL] Public /mcp authenticated initialize refused over cleartext HTTP");
+    expect(calls.some(({ method, url }) => method === "POST" && url === "http://bridge.example.invalid/mcp")).toBe(false);
+    expect(io.output()).not.toContain(mcpToken);
   });
 });

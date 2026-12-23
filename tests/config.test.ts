@@ -6,6 +6,22 @@ import example from "../bots.config.example.json";
 import { loadBotsConfig, loadBridgeConfig, parseBotsConfig, parseBridgeEnv } from "../src/adapters/config/bridge-config.js";
 
 describe("bridge configuration", () => {
+  const guildId = "100000000000000002";
+  const guildConfig = (policy: unknown) => ({
+    ...example, allowlist: { ...example.allowlist, guilds: { [guildId]: policy } },
+  });
+
+  it.each([{}, { channelIds: "*" }, { channelIds: ["100000000000000003"] }, { channelIds: [] }])(
+    "preserves the guild channel policy %j",
+    (policy) => {
+      expect(parseBotsConfig(guildConfig(policy)).allowlist.guilds[guildId]).toEqual(policy);
+    },
+  );
+
+  it.each(["all", ["*"], null])("rejects invalid channel IDs %j", (channelIds) => {
+    expect(() => parseBotsConfig(guildConfig({ channelIds }))).toThrow("Invalid bots configuration (allowlist)");
+  });
+
   it("loads the placeholder example and validates its routes", async () => {
     const config = await loadBotsConfig("bots.config.example.json");
     expect(config.bots.primary.replyMode).toBe("inline");
@@ -87,6 +103,11 @@ describe("environment-only single-bot configuration", () => {
     }, directory);
     expect(config.allowlist).toEqual({ guilds: { [guild]: { channelIds: [channel] } }, dmUserIds: [user] });
     expect(config.bots.primary.replyMode).toBe("thread");
+  });
+
+  it("denies all guild channels when environment-only channel IDs are omitted", async () => {
+    const { config } = await loadBridgeConfig({ ...env, DISCORD_GUILD_ID: guild }, directory);
+    expect(config.allowlist.guilds[guild]).toEqual({ channelIds: [] });
   });
 
   it("uses trimmed plural lists in preference to singular values", async () => {

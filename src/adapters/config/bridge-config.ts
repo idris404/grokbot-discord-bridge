@@ -9,7 +9,7 @@ export const discordIdSchema = z.string().regex(/^\d{17,20}$/);
 const botId = z.string().regex(/^[a-z][a-z0-9-]{0,63}$/);
 const fieldName = z.string().regex(/^[A-Za-z][A-Za-z0-9_]{0,63}$/);
 const guildPolicy = z.strictObject({
-  channelIds: z.array(discordIdSchema),
+  channelIds: z.union([z.array(discordIdSchema), z.literal("*")]).optional(),
   roleIds: z.array(discordIdSchema).optional(),
 });
 

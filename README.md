@@ -47,6 +47,30 @@ The Discord tools accept a channel ID. For guilds with role restrictions, supply
 the matching inbound conversation key so the bridge can recheck the user's
 current Discord roles. Outbound tools deny private threads.
 
+## Slash commands
+
+- `/ask prompt:<text> [bot:<name>]` sends a request to the selected or resolved
+  bot. In a server, the response goes to the conversation's thread through MCP.
+- `/remind when:<text> message:<text> [bot:<name>]` records a reminder and sends
+  it to the routine. Use a relative time such as `in 10 minutes` or `2h`, or a
+  future ISO timestamp with an explicit offset. The JSON includes `reminder`
+  inside the configured conversation field. Its fields are `id`, `routineId`,
+  `userId`, `conversationKey`, `dueAt` (Unix milliseconds), and `content`. The
+  routine must schedule the reminder and later call `discord_send` with
+  `conversation.target.channelId`, `conversation.key` as `conversationKey`,
+  and the reminder content. A webhook acceptance does not confirm scheduling.
+- `/new` rotates the conversation ID while preserving the Discord destination.
+- `/status` shows local bridge readiness, the bot route, the conversation ID,
+  and remaining routine and global dispatch attempts in the rolling hour.
+  It does not probe Grok Bot.
+
+The bridge registers these commands on startup. To register them separately,
+supply `DISCORD_APPLICATION_ID` and `DISCORD_BOT_TOKEN` in your environment
+and run `npm run register-commands`. To print a server install URL, run
+`npm run invite-url -- <application-id>` or supply `DISCORD_APPLICATION_ID`.
+The invite uses the `bot` and `applications.commands` scopes with permissions
+for the bridge's channel, thread, history, and reaction operations.
+
 ## Conversation storage
 
 `SQLITE_PATH` defaults to `./data/bridge.sqlite`. The bridge creates the parent

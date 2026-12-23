@@ -24,7 +24,10 @@ export class RotateConversationUseCase {
     if (location.kind === "dm" && location.userId !== userId) return "denied";
     if (!isAllowed(this.allowlist, location, roleIds)) return "denied";
 
-    const botId = this.routing.execute(input);
+    const thread = location.kind === "guild" && location.parentChannelId
+      ? await this.conversations.findThreadConversation(location.channelId, userId)
+      : undefined;
+    const botId = this.routing.execute(input, thread?.botId);
     if (!botId) return "no-conversation";
 
     const conversation = await this.conversations.findByTarget(location.channelId, userId, botId)

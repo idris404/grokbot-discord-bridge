@@ -42,6 +42,19 @@ describe("routine webhook adapter", () => {
     expect(JSON.parse(String(options?.body))).toEqual({ text: "hello", recent: request.history, route: request.conversation });
   });
 
+  it("includes structured reminder metadata in the configured conversation field", async () => {
+    const { gateway, send } = setup({ payload: { message: "text", context: "recent", conversation: "route", messageFormat: "text" } });
+    const reminder = {
+      id: request.message.id, routineId: "routine", userId: request.conversation.userId,
+      conversationKey: request.conversation.key, dueAt: 60_000, content: "Remember the test",
+    };
+    await gateway.dispatch({ ...request, reminder });
+    const options = send.mock.calls[0][1];
+    expect(JSON.parse(String(options?.body))).toEqual({
+      text: request.message.content, recent: request.history, route: { ...request.conversation, reminder },
+    });
+  });
+
   it("supports configurable header auth", async () => {
     const { gateway, send } = setup({ auth: { type: "header", name: "X-Routine-Secret", tokenEnv: "KEY" } });
     await gateway.dispatch(request);

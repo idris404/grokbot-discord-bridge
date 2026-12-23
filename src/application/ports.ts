@@ -1,11 +1,11 @@
-import type { ChatLocation, ChatMessage, Conversation, InboundMessage } from "../domain/index.js";
+import type { ChatLocation, ChatMessage, Conversation, InboundMessage, Reminder, RoutineBudget } from "../domain/index.js";
 
 export interface ChatPlatformPort {
   resolveLocation(channelId: string): Promise<ChatLocation | undefined>;
   getMemberRoleIds(guildId: string, userId: string): Promise<readonly string[]>;
   addReaction(location: ChatLocation, messageId: string, emoji: string): Promise<void>;
   fetchHistory(location: ChatLocation, limit: number): Promise<readonly ChatMessage[]>;
-  getOrCreateThread(message: InboundMessage): Promise<ChatLocation>;
+  getOrCreateThread(message: InboundMessage, source?: "message" | "command"): Promise<ChatLocation>;
   triggerTyping(location: ChatLocation): Promise<void>;
   sendMessage(location: ChatLocation, content: string, replyToMessageId?: string): Promise<void>;
 }
@@ -15,6 +15,7 @@ export interface AgentDispatchRequest {
   message: InboundMessage;
   history: readonly ChatMessage[];
   receivedAt: number;
+  reminder?: Reminder;
   beforeRetry?: () => void;
 }
 
@@ -24,11 +25,18 @@ export interface AgentGatewayPort {
 
 export interface ConversationRepositoryPort {
   find(key: string): Promise<Conversation | undefined>;
+  findThreadConversation(channelId: string, userId: string): Promise<Conversation | undefined>;
   findByTarget(channelId: string, userId: string, botId: string): Promise<Conversation | undefined>;
+  saveReminder(reminder: Reminder): void;
   rotate(key: string, conversationId: string, at: number): Promise<boolean>;
   getOrCreate(key: string, create: () => Promise<Conversation>): Promise<Conversation>;
 }
 
 export interface ClockPort {
   now(): number;
+}
+
+export interface RoutineBudgetPort {
+  routineIdFor(botId: string): string | undefined;
+  remainingBudget(botId: string): RoutineBudget | undefined;
 }

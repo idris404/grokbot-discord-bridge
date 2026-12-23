@@ -1,7 +1,7 @@
 import {
   resolveBotRoute, type BotRouting, type InboundMessage, type RateLimitDecision, type SlidingWindowRateLimit,
 } from "../domain/index.js";
-import type { AgentDispatchRequest, AgentGatewayPort, ClockPort } from "./ports.js";
+import type { AgentDispatchRequest, AgentGatewayPort, ClockPort, RoutineBudgetPort } from "./ports.js";
 
 export class MultiBotRoutingUseCase {
   private readonly botIds: ReadonlySet<string>;
@@ -22,7 +22,7 @@ export class RoutineRateLimitError extends Error {
   }
 }
 
-export class DispatchRoutineUseCase implements AgentGatewayPort {
+export class DispatchRoutineUseCase implements AgentGatewayPort, RoutineBudgetPort {
   private readonly pendingByChannel = new Map<string, Promise<void>>();
 
   constructor(
@@ -32,10 +32,19 @@ export class DispatchRoutineUseCase implements AgentGatewayPort {
     private readonly routineIdsByBot: ReadonlyMap<string, string>,
   ) {}
 
+  routineIdFor(botId: string): string | undefined {
+    return this.routineIdsByBot.get(botId);
+  }
+
+  remainingBudget(botId: string) {
+    const routineId = this.routineIdFor(botId);
+    return routineId === undefined ? undefined : this.limiter.remaining(routineId, this.clock.now());
+  }
+
   async dispatch(request: AgentDispatchRequest): Promise<void> {
     const { conversation } = request;
     const channelId = conversation.target.channelId;
-    const routineId = this.routineIdsByBot.get(conversation.botId);
+    const routineId = this.routineIdFor(conversation.botId);
     if (!routineId) throw new Error("No routine configured for this bot");
 
     const pending = this.pendingByChannel.get(channelId) ?? Promise.resolve();

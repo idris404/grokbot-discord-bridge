@@ -1,4 +1,13 @@
 const hour = 60 * 60 * 1_000;
+const routineLimit = 200;
+const globalLimit = 300;
+
+export interface RoutineBudget {
+  routineRemaining: number;
+  routineLimit: number;
+  globalRemaining: number;
+  globalLimit: number;
+}
 
 interface Run {
   at: number;
@@ -26,6 +35,18 @@ export class SlidingWindowRateLimit {
     return this.recordRun(routineId, at);
   }
 
+  remaining(routineId: string, at: number): RoutineBudget {
+    if (!Number.isFinite(at)) throw new RangeError("Run time must be finite");
+    const now = Math.max(this.latestTime, at);
+    const active = this.runs.filter((run) => run.at > now - hour);
+    return {
+      routineLimit,
+      globalLimit,
+      routineRemaining: routineLimit - active.filter((run) => run.routineId === routineId).length,
+      globalRemaining: globalLimit - active.length,
+    };
+  }
+
   private recordRun(routineId: string, at: number, userId?: string): RateLimitDecision {
     if (!Number.isFinite(at)) throw new RangeError("Run time must be finite");
     const now = Math.max(this.latestTime, at);
@@ -34,8 +55,8 @@ export class SlidingWindowRateLimit {
     for (const [user, lastRun] of this.lastUserRuns) {
       if (lastRun <= now - this.userCooldownMs) this.lastUserRuns.delete(user);
     }
-    if (this.runs.length >= 300) return "global-limit";
-    if (this.runs.filter((run) => run.routineId === routineId).length >= 200) return "routine-limit";
+    if (this.runs.length >= globalLimit) return "global-limit";
+    if (this.runs.filter((run) => run.routineId === routineId).length >= routineLimit) return "routine-limit";
     if (userId !== undefined && this.lastUserRuns.has(userId)) return "user-cooldown";
 
     this.runs.push({ routineId, at: now });

@@ -9,8 +9,8 @@ import { RoutineWebhookGateway } from "../adapters/webhook/routine-webhook-gatew
 import { SlidingWindowRateLimit } from "../domain/index.js";
 import { createMcpApp } from "../adapters/mcp/http-server.js";
 import {
-  AddReactionUseCase, AuthorizeOutboundTarget, DispatchRoutineUseCase, FetchHistoryUseCase,
-  HandleInboundMessageUseCase, MultiBotRoutingUseCase, RotateConversationUseCase,
+  AddReactionUseCase, AskUseCase, AuthorizeOutboundTarget, DispatchRoutineUseCase, FetchHistoryUseCase,
+  HandleInboundMessageUseCase, MultiBotRoutingUseCase, RemindUseCase, RotateConversationUseCase, StatusUseCase,
   SendProactiveMessageUseCase, SendReplyUseCase, TriggerTypingUseCase,
 } from "../application/index.js";
 
@@ -51,7 +51,12 @@ export async function startBridge(env: Readonly<Record<string, string | undefine
       settings.DISCORD_BOT_TOKEN,
       (message) => handleInbound.execute(message),
       () => console.error("Discord Gateway operation failed"),
-      (input) => rotate.execute(input),
+      {
+        ask: new AskUseCase(handleInbound),
+        remind: new RemindUseCase(handleInbound, conversations, routing, gateway, config.allowlist, clock),
+        rotate,
+        status: new StatusUseCase(conversations, routing, gateway, config.allowlist),
+      },
     );
     const server = serve({ fetch: app.fetch, hostname: mcp.MCP_HOST, port: mcp.MCP_PORT });
     if (!server.listening) await once(server, "listening");

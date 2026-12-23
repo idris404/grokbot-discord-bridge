@@ -10,6 +10,7 @@ const externalImports = {
 export default defineConfig(
   { ignores: ["dist/**", "coverage/**"] },
   js.configs.recommended,
+  { files: ["src/main/**/*.ts"], languageOptions: { globals: { process: "readonly", console: "readonly" } } },
   tseslint.configs.recommended,
   {
     files: ["src/domain/**/*.ts"],

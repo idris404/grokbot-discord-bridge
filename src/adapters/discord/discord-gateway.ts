@@ -82,6 +82,24 @@ export class DiscordGateway implements ChatPlatformPort {
     return channel;
   }
 
+  async resolveLocation(channelId: string): Promise<ChatLocation | undefined> {
+    const channel = await this.client.channels.fetch(channelId, { force: true });
+    if (!channel || channel.type === ChannelType.PrivateThread) return undefined;
+    return locationOf(channel);
+  }
+
+  async getMemberRoleIds(guildId: string, userId: string): Promise<readonly string[]> {
+    const guild = await this.client.guilds.fetch(guildId);
+    const member = await guild.members.fetch({ user: userId, force: true });
+    return [...member.roles.cache.keys()];
+  }
+
+  async addReaction(location: ChatLocation, messageId: string, emoji: string): Promise<void> {
+    const channel = await this.getChannel(location);
+    const message = await channel.messages.fetch(messageId);
+    await message.react(emoji);
+  }
+
   async fetchHistory(location: ChatLocation, limit: number): Promise<readonly ChatMessage[]> {
     const channel = await this.getChannel(location);
     const messages = await channel.messages.fetch({ limit });

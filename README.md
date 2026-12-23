@@ -32,3 +32,18 @@ guild specifies role IDs, the sender must have one of those roles. DMs require
 an allowed user ID. Channel routes take precedence over role routes, followed
 by the default bot. Webhook settings are validated, and dispatch is currently
 a stub. Conversation state lives in memory.
+
+## MCP server
+
+Set `MCP_BEARER_TOKEN` to a separate random secret of at least 32 characters.
+The listener defaults to `127.0.0.1:3030`. It serves `GET /healthz` and stateless
+Streamable HTTP at `POST /mcp`, which requires the bearer token. For remote
+clients, put the listener behind HTTPS. `MCP_ALLOWED_IPS` accepts a
+comma-separated list of exact socket peer addresses. Behind a reverse proxy,
+apply client IP restrictions at the proxy. The bridge checks the actual peer
+address and ignores forwarded address headers. Requests that supply an
+`Origin` header must match `MCP_ALLOWED_ORIGINS`.
+
+The Discord tools accept a channel ID. For guilds with role restrictions, supply
+the matching inbound conversation key so the bridge can recheck the user's
+current Discord roles. Outbound tools deny private threads.

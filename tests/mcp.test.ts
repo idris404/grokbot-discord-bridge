@@ -1,0 +1,136 @@
+import { once } from "node:events";
+import { serve } from "@hono/node-server";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
+import { describe, expect, it } from "vitest";
+import { parseMcpEnv } from "../src/adapters/config/mcp-config.js";
+import { InMemoryConversationRepository } from "../src/adapters/in-memory/conversation-repository.js";
+import { createMcpApp } from "../src/adapters/mcp/http-server.js";
+import {
+  AddReactionUseCase, AuthorizeOutboundTarget, FetchHistoryUseCase,
+  SendProactiveMessageUseCase, SendReplyUseCase, TriggerTypingUseCase,
+} from "../src/application/index.js";
+import { FakeChatPlatform } from "./fakes/chat-platform.js";
+
+const token = "synthetic-mcp-test-token-for-local-tests";
+const channelId = "100000000000000001";
+const messageId = "100000000000000002";
+const blockedId = "100000000000000003";
+
+function setup(allowedIps?: readonly string[]) {
+  const chat = new FakeChatPlatform();
+  chat.locations.set(channelId, { kind: "dm", channelId, userId: "allowed" });
+  chat.locations.set(blockedId, { kind: "dm", channelId: blockedId, userId: "blocked" });
+  const access = new AuthorizeOutboundTarget(chat, new InMemoryConversationRepository(), { dmUserIds: ["allowed"], guilds: {} });
+  const app = createMcpApp({ bearerToken: token, allowedIps }, {
+    reply: new SendReplyUseCase(chat, access),
+    send: new SendProactiveMessageUseCase(chat, access),
+    history: new FetchHistoryUseCase(chat, access),
+    typing: new TriggerTypingUseCase(chat, access),
+    react: new AddReactionUseCase(chat, access),
+  });
+  return { app, chat };
+}
+
+async function serveLocally(app: ReturnType<typeof setup>["app"], test: (url: URL) => Promise<void>) {
+  const server = serve({ fetch: app.fetch, hostname: "127.0.0.1", port: 0 });
+  try {
+    if (!server.listening) await once(server, "listening");
+    const address = server.address();
+    if (!address || typeof address === "string") throw new Error("Missing HTTP address");
+    await test(new URL(`http://127.0.0.1:${address.port}/mcp`));
+  } finally {
+    await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
+  }
+}
+
+function rpc(auth?: string, headers: HeadersInit = {}): RequestInit {
+  const requestHeaders = new Headers(headers);
+  requestHeaders.set("accept", "application/json, text/event-stream");
+  requestHeaders.set("content-type", "application/json");
+  if (auth !== undefined) requestHeaders.set("authorization", auth);
+  return {
+    method: "POST",
+    headers: requestHeaders,
+    body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }),
+  };
+}
+
+describe("MCP HTTP access", () => {
+  it("serves a minimal public health response", async () => {
+    const { app } = setup();
+    expect(await (await app.request("/healthz")).json()).toEqual({ ok: true });
+  });
+
+  it.each([undefined, "Bearer bad", `Basic ${token}`, `Bearer ${token}, extra`])(
+    "rejects missing or invalid authorization: %s", async (auth) => {
+      const { app } = setup();
+      const response = await app.request("/mcp", rpc(auth));
+      expect(response.status).toBe(401);
+      expect(response.headers.get("www-authenticate")).toBe("Bearer");
+    },
+  );
+
+  it("accepts a valid Bearer token and rejects an unlisted Origin", async () => {
+    const { app } = setup();
+    expect((await app.request("/mcp", rpc(`Bearer ${token}`))).status).toBe(200);
+    expect((await app.request("/mcp", rpc(`Bearer ${token}`, { origin: "https://example.invalid" }))).status).toBe(403);
+  });
+
+  it("allows a listed peer address over actual loopback HTTP", async () => {
+    await serveLocally(setup(["127.0.0.1"]).app, async (url) => {
+      expect((await fetch(url, rpc(`Bearer ${token}`))).status).toBe(200);
+    });
+  });
+
+  it("denies missing or unlisted peer addresses even with a forwarded address header", async () => {
+    const { app } = setup(["192.0.2.1"]);
+    const request = rpc(`Bearer ${token}`, { "x-forwarded-for": "192.0.2.1" });
+    expect((await app.request("/mcp", request)).status).toBe(403);
+    await serveLocally(app, async (url) => {
+      expect((await fetch(url, request)).status).toBe(403);
+    });
+  });
+
+  it("rejects malformed or explicitly empty IP configuration", () => {
+    expect(() => parseMcpEnv({ MCP_BEARER_TOKEN: token, MCP_ALLOWED_IPS: "" })).toThrow("MCP_ALLOWED_IPS");
+    expect(() => parseMcpEnv({ MCP_BEARER_TOKEN: token, MCP_ALLOWED_IPS: "host.invalid" })).toThrow("MCP_ALLOWED_IPS");
+  });
+});
+
+it("executes all Discord tools over MCP Streamable HTTP against fake ports", async () => {
+  const { app, chat } = setup();
+  chat.history = [{ id: messageId, authorId: "allowed", content: "history", createdAt: 0 }];
+  await serveLocally(app, async (url) => {
+    const client = new Client({ name: "test-client", version: "1.0.0" });
+    const transport = new StreamableHTTPClientTransport(url, {
+      requestInit: { headers: { authorization: `Bearer ${token}` } },
+    });
+    try {
+      await client.connect(transport);
+      const catalog = await client.listTools();
+      expect(catalog.tools.map(({ name }) => name).sort()).toEqual([
+        "discord_history", "discord_react", "discord_reply", "discord_send", "discord_typing",
+      ]);
+      for (const [name, args] of [
+        ["discord_reply", { messageId, content: "reply" }],
+        ["discord_send", { content: "proactive" }],
+        ["discord_typing", {}],
+        ["discord_history", { limit: 3 }],
+        ["discord_react", { messageId, emoji: "👍" }],
+      ] as const) {
+        const result = await client.callTool({ name, arguments: { channelId, ...args } });
+        expect(result.isError).toBeUndefined();
+        if (name === "discord_history") {
+          expect(result.content).toEqual([{ type: "text", text: JSON.stringify(chat.history) }]);
+        }
+      }
+      const denied = await client.callTool({ name: "discord_send", arguments: { channelId: blockedId, content: "blocked" } });
+      expect(denied.isError).toBe(true);
+      expect(chat.calls.filter(({ action }) => action !== "resolve").map(({ action }) => action))
+        .toEqual(["send", "send", "typing", "history", "react"]);
+    } finally {
+      await client.close();
+    }
+  });
+});

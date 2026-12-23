@@ -114,6 +114,15 @@ export class SendProactiveMessageUseCase {
   }
 }
 
+export class FetchAttachmentUseCase {
+  constructor(private readonly chat: ChatPlatformPort, private readonly authorize: AuthorizeOutboundTarget) {}
+
+  async execute(input: OutboundTarget & { messageId: string; attachmentId: string }) {
+    const location = await this.authorize.execute(input);
+    return this.chat.fetchAttachment(location, input.messageId, input.attachmentId);
+  }
+}
+
 export class FetchHistoryUseCase {
   constructor(private readonly chat: ChatPlatformPort, private readonly authorize: AuthorizeOutboundTarget) {}
 

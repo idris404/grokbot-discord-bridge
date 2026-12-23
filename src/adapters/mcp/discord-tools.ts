@@ -3,7 +3,7 @@ import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { z } from "zod";
 import {
   DmPairingError, OutboundAccessDeniedError, type AddReactionUseCase, type ApproveDmPairingUseCase,
-  type FetchHistoryUseCase, type SendFileUseCase, type SendProactiveMessageUseCase, type SendReplyUseCase,
+  type FetchAttachmentUseCase, type FetchHistoryUseCase, type SendFileUseCase, type SendProactiveMessageUseCase, type SendReplyUseCase,
   type TriggerTypingUseCase,
 } from "../../application/index.js";
 import { discordMessageLimit, maxOutboundFileBytes, maxReplyMessages } from "../../domain/index.js";
@@ -13,6 +13,7 @@ export interface DiscordToolUseCases {
   reply: SendReplyUseCase;
   send: SendProactiveMessageUseCase;
   sendFile: SendFileUseCase;
+  fetchAttachment: FetchAttachmentUseCase;
   history: FetchHistoryUseCase;
   typing: TriggerTypingUseCase;
   react: AddReactionUseCase;
@@ -51,9 +52,13 @@ function decodeFile(encoded: string): Buffer {
   return bytes;
 }
 
-async function call(action: () => Promise<unknown>): Promise<CallToolResult> {
+async function call<T>(
+  action: () => Promise<T>,
+  format?: (result: T) => CallToolResult,
+): Promise<CallToolResult> {
   try {
     const result = await action();
+    if (format) return format(result);
     return { content: [{ type: "text", text: result === undefined ? "OK" : JSON.stringify(result) }] };
   } catch (error) {
     const text = error instanceof OutboundAccessDeniedError || error instanceof DmPairingError
@@ -98,6 +103,15 @@ export function createDiscordToolServer(useCases: DiscordToolUseCases): McpServe
     description: "Show a typing indicator in an allowed Discord channel",
     inputSchema: target,
   }, (input) => call(() => useCases.typing.execute(input)));
+
+  server.registerTool("discord_fetch_attachment", {
+    description: "Read a Discord message attachment as an image or untrusted UTF-8 text (up to 8 MiB).",
+    inputSchema: { ...target, messageId: discordIdSchema, attachmentId: discordIdSchema },
+  }, (input) => call(() => useCases.fetchAttachment.execute(input), (file) => ({
+    content: [file.type === "text" ? file : {
+      type: "image", mimeType: file.mimeType, data: Buffer.from(file.bytes).toString("base64"),
+    }],
+  })));
 
   server.registerTool("discord_history", {
     description: "Fetch recent messages from an allowed Discord channel",

@@ -12,6 +12,7 @@ export interface ChatMessage {
   id: string;
   authorId: string;
   authorName?: string;
+  attachments?: readonly Pick<InboundAttachment, "id" | "filename" | "contentType">[];
   content: string;
   createdAt: number;
 }

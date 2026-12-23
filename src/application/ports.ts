@@ -1,4 +1,4 @@
-import type { ChatLocation, ChatMessage, ReferencedMessage, Conversation, ConversationExchange, InboundMessage, OutboundFile, Reminder, RoutineBudget } from "../domain/index.js";
+import type { AttachmentContent, ChatLocation, ChatMessage, ReferencedMessage, Conversation, ConversationExchange, InboundMessage, OutboundFile, Reminder, RoutineBudget } from "../domain/index.js";
 
 export interface ResolvedReference {
   message: ReferencedMessage;
@@ -12,6 +12,7 @@ export interface ChatPlatformPort {
   resolveLocation(channelId: string): Promise<ChatLocation | undefined>;
   getMemberRoleIds(guildId: string, userId: string): Promise<readonly string[]>;
   addReaction(location: ChatLocation, messageId: string, emoji: string): Promise<void>;
+  fetchAttachment(location: ChatLocation, messageId: string, attachmentId: string): Promise<AttachmentContent>;
   fetchReference(location: ChatLocation, id: string): Promise<ResolvedReference | undefined>;
   fetchHistory(location: ChatLocation, limit: number): Promise<readonly ChatMessage[]>;
   getOrCreateThread(message: InboundMessage, source?: "message" | "command"): Promise<ChatLocation>;

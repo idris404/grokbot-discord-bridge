@@ -67,7 +67,7 @@ describe("MCP HTTP access", () => {
     expect(await (await app.request("/healthz")).json()).toEqual({ ok: true });
   });
 
-  it.each([undefined, "Bearer bad", `Basic ${token}`, `Bearer ${token}, extra`])(
+  it.each([undefined, "", "Bearer ", "Bearer bad", "wrong-raw-token", `Basic ${token}`, `Bearer ${token}, extra`])(
     "rejects missing or invalid authorization: %s", async (auth) => {
       const { app } = setup();
       const response = await app.request("/mcp", rpc(auth));
@@ -76,9 +76,13 @@ describe("MCP HTTP access", () => {
     },
   );
 
-  it("accepts a valid Bearer token and rejects an unlisted Origin", async () => {
+  it.each([token, `Bearer ${token}`, `bearer ${token}`])("accepts valid authorization: %s", async (authorization) => {
     const { app } = setup();
-    expect((await app.request("/mcp", rpc(`Bearer ${token}`))).status).toBe(200);
+    expect((await app.request("/mcp", rpc(authorization))).status).toBe(200);
+  });
+
+  it("rejects an unlisted Origin", async () => {
+    const { app } = setup();
     expect((await app.request("/mcp", rpc(`Bearer ${token}`, { origin: "https://example.invalid" }))).status).toBe(403);
   });
 

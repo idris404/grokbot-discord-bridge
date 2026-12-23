@@ -1,12 +1,23 @@
 import type { ConversationRepositoryPort } from "../../application/index.js";
-import type { Conversation } from "../../domain/index.js";
+import type { Conversation, Reminder } from "../../domain/index.js";
 
 export class InMemoryConversationRepository implements ConversationRepositoryPort {
   private readonly conversations = new Map<string, Conversation>();
+  readonly reminders = new Map<string, Reminder>();
   private readonly pending = new Map<string, Promise<Conversation>>();
 
   async find(key: string): Promise<Conversation | undefined> {
     return this.conversations.get(key);
+  }
+
+  async findThreadConversation(channelId: string, userId: string): Promise<Conversation | undefined> {
+    const matches = [...this.conversations.values()].filter(({ target, userId: owner }) =>
+      target.kind === "guild" && target.parentChannelId && target.channelId === channelId && owner === userId);
+    return matches.length === 1 ? matches[0] : undefined;
+  }
+
+  saveReminder(reminder: Reminder): void {
+    this.reminders.set(reminder.id, reminder);
   }
 
   async findByTarget(channelId: string, userId: string, botId: string): Promise<Conversation | undefined> {

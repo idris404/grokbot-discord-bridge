@@ -74,6 +74,15 @@ export class SqliteRepository implements ConversationRepositoryPort {
     return this.read(key);
   }
 
+  async findThreadConversation(channelId: string, userId: string): Promise<Conversation | undefined> {
+    const matches = this.database.prepare<[string, string], ConversationRow>(`
+      SELECT ${columns} FROM conversations
+      WHERE channel_id = ? AND user_id = ? AND kind = 'guild' AND parent_channel_id IS NOT NULL
+      LIMIT 2
+    `).all(channelId, userId);
+    return matches.length === 1 ? toConversation(matches[0]) : undefined;
+  }
+
   async findByTarget(channelId: string, userId: string, botId: string): Promise<Conversation | undefined> {
     return this.readByTarget(channelId, userId, botId);
   }

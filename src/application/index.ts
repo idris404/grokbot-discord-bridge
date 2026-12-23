@@ -5,3 +5,4 @@ export * from "./ports.js";
 export * from "./outbound.js";
 export * from "./route-routine.js";
 export * from "./rotate-conversation.js";
+export * from "./slash-commands.js";

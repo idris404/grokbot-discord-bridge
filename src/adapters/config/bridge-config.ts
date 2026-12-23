@@ -60,7 +60,7 @@ const botsSchema = z.strictObject({
     guilds: z.record(discordIdSchema, guildPolicy),
   }),
   recapLimit: recapLimit.default(10),
-  historyLimit: z.number().int().min(0).max(99).default(10),
+  historyLimit: z.number().int().min(0).max(99).default(30),
   routing: z.strictObject({
     channels: z.record(discordIdSchema, botId),
     roles: z.record(discordIdSchema, botId),

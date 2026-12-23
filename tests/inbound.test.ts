@@ -15,10 +15,11 @@ const guildMessage: InboundMessage = {
   fromBot: false,
 };
 
-function setup() {
+function setup(replyMode?: "inline" | "thread") {
   const chat = new FakeChatPlatform();
   const conversations = new InMemoryConversationRepository();
   const dispatched: Parameters<AgentGatewayPort["dispatch"]>[0][] = [];
+  let nextId = 0;
   const useCase = new HandleInboundMessageUseCase(
     chat,
     { dispatch: async (request) => { dispatched.push(request); } },
@@ -27,12 +28,13 @@ function setup() {
     {
       allowlist: { dmUserIds: ["user"], guilds: { guild: { channelIds: ["channel"], roleIds: ["member"] } } },
       historyLimit: 2,
+      ...(replyMode ? { bots: { "channel-bot": { replyMode } } } : {}),
     },
     new MultiBotRoutingUseCase(
       { channels: { channel: "channel-bot" }, roles: { member: "role-bot" }, defaultBotId: "default" },
       ["channel-bot", "role-bot", "default"],
     ),
-    () => "test-conversation-id",
+    () => `test-conversation-${++nextId}`,
   );
   return { chat, conversations, dispatched, useCase };
 }
@@ -51,8 +53,45 @@ describe("HandleInboundMessageUseCase", () => {
     expect(dispatched).toEqual([]);
   });
 
-  it("types before fetching context and creates one thread across concurrent mentions", async () => {
-    const { chat, dispatched, useCase } = setup();
+  it("keeps a channel conversation and references each mention even with a legacy thread mapping", async () => {
+    const { chat, conversations, dispatched, useCase } = setup();
+    const legacy = {
+      key: JSON.stringify(["channel", "user", "channel-bot"]),
+      conversationId: "legacy", userId: "user", botId: "channel-bot",
+      target: { kind: "guild", guildId: "guild", channelId: "legacy-thread", parentChannelId: "channel" } as const,
+    };
+    await conversations.getOrCreate(legacy.key, async () => legacy);
+    await Promise.all([
+      useCase.execute(guildMessage),
+      useCase.execute({ ...guildMessage, id: "another" }),
+    ]);
+
+    expect(chat.calls.some(({ action }) => action === "thread")).toBe(false);
+    const key = JSON.stringify(["channel", "user", "channel-bot", "inline"]);
+    expect(dispatched.map(({ conversation, replyToMessageId }) => ({
+      key: conversation.key, target: conversation.target, replyToMessageId,
+    }))).toEqual(["message", "another"].map((replyToMessageId) => ({
+      key, target: guildMessage.location, replyToMessageId,
+    })));
+    expect(dispatched[0].conversation.conversationId).toBe(dispatched[1].conversation.conversationId);
+    expect(await conversations.find(key)).toEqual(dispatched[0].conversation);
+    expect(await conversations.find(legacy.key)).toEqual(legacy);
+  });
+
+  it("uses the existing thread as its destination and conversation scope in thread mode", async () => {
+    const { chat, dispatched, useCase } = setup("thread");
+    const location = { kind: "guild", channelId: "existing", guildId: "guild", parentChannelId: "channel" } as const;
+    expect(await useCase.execute({ ...guildMessage, location })).toBe("dispatched");
+    expect(chat.calls.some(({ action }) => action === "thread")).toBe(false);
+    expect(dispatched[0].conversation).toMatchObject({
+      key: JSON.stringify(["existing", "user", "channel-bot"]),
+      target: location,
+    });
+    expect(dispatched[0].replyToMessageId).toBeUndefined();
+  });
+
+  it("types before fetching context and creates one thread across concurrent mentions in thread mode", async () => {
+    const { chat, dispatched, useCase } = setup("thread");
     const previous = { id: "previous", authorId: "user", content: "History", createdAt: 3 };
     chat.history = [previous, guildMessage];
     await Promise.all([
@@ -81,7 +120,7 @@ describe("HandleInboundMessageUseCase", () => {
   });
 
   it("reuses the rotated mapping from its thread and omits history from before the reset", async () => {
-    const { chat, conversations, dispatched, useCase } = setup();
+    const { chat, conversations, dispatched, useCase } = setup("thread");
     await useCase.execute(guildMessage);
     const original = dispatched[0].conversation;
     await conversations.rotate(original.key, "rotated-id", 10);

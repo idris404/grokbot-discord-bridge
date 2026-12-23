@@ -57,6 +57,7 @@ const botsSchema = z.strictObject({
   }),
   userCooldownMs: z.number().int().min(0).max(3_600_000).default(3_000),
   bots: z.record(botId, z.strictObject({
+    replyMode: z.enum(["inline", "thread"]).default("inline"),
     routineId: z.string().min(1).max(128).optional(),
     webhook: webhookSchema,
   })),

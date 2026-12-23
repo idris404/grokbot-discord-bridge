@@ -111,7 +111,7 @@ Point the bridge at the routine's actual webhook URL. Its POST contains `Content
 | `hmac-sha256` | `X-Grok-Signature: <hex HMAC-SHA256 of the exact JSON request body>` |
 | `none` | No auth header added by the bridge. |
 
-The JSON below is the shape for the sample's field names and object format. `createdAt` uses Unix epoch milliseconds. `history` is an array of the same four-field message object, excluding the current message. For a DM, the target instead is `{"kind":"dm","channelId":"<dm-channel-id>","userId":"<recipient-user-id>"}` and `history` is empty. The `parentChannelId` is optional on guild targets and is present for a thread with a known parent. The key is a JSON-encoded string of `[sourceChannelId, authorId, botId]`; pass that string through unchanged. If you configure `payload.messageFormat` as `text`, the message field is just the original message content string. The three top-level property names are taken from `payload.message`, `payload.context`, and `payload.conversation`.
+The JSON below is the shape for the sample's field names and object format. `createdAt` uses Unix epoch milliseconds. `history` is an array of the same four-field message object, excluding the current message. For a DM, the target instead is `{"kind":"dm","channelId":"<dm-channel-id>","userId":"<recipient-user-id>"}` and `history` is empty. The `parentChannelId` is optional on guild targets and is present for a thread with a known parent. Pass the JSON-encoded conversation key through unchanged. The sample uses the default `"inline"` reply mode. Set `bots.primary.replyMode` to `"thread"` to opt into thread creation. If you configure `payload.messageFormat` as `text`, the message field is just the original message content string. The three top-level property names are taken from `payload.message`, `payload.context`, and `payload.conversation`.
 
 ```json
 {
@@ -130,14 +130,14 @@ The JSON below is the shape for the sample's field names and object format. `cre
     }
   ],
   "conversation": {
-    "key": "[\"<source-channel-id>\",\"<discord-user-id>\",\"primary\"]",
+    "key": "[\"<source-channel-id>\",\"<discord-user-id>\",\"primary\",\"inline\"]",
     "botId": "primary",
     "userId": "<discord-user-id>",
     "target": {
       "kind": "guild",
-      "channelId": "<thread-id>",
+      "channelId": "<test-channel-id>",
       "guildId": "<test-guild-id>",
-      "parentChannelId": "<test-channel-id>"
+      "replyToMessageId": "<trigger-message-id>"
     }
   }
 }
@@ -147,21 +147,21 @@ In a Grok Bot connector that supports custom request headers, choose **Streamabl
 
 | Tool | Inputs |
 | --- | --- |
-| `discord_reply` | `channelId`, `content`, and at least one of `conversationKey` or `messageId`. |
+| `discord_reply` | `channelId`, `content`, and at least one of `conversationKey`, `replyToMessageId`, or legacy `messageId`. |
 | `discord_send` | `channelId`, `content`, optional `conversationKey`. |
 | `discord_typing` | `channelId`, optional `conversationKey`. |
 | `discord_history` | `channelId`, optional `limit` (integer 1–100, default 10), optional `conversationKey`. |
 | `discord_react` | `channelId`, `messageId`, `emoji`, optional `conversationKey`. |
 
-For every tool in a role-restricted guild, supply the matching conversation key so the bridge can recheck the user's current roles. Keep all Discord IDs as strings. For the smoke test, configure the routine to call `discord_reply` with `channelId = conversation.target.channelId`, `conversationKey = conversation.key`, and `content` set to the reply. Omit `messageId` in this thread reply. A message reference must be usable in the destination channel, and an inbound mention in the parent channel is a different location. The bridge chunks reply contents into messages of up to 2,000 characters.
+For every tool in a role-restricted guild, supply the matching conversation key so the bridge can recheck the user's current roles. Keep all Discord IDs as strings. For the smoke test, configure the routine to call `discord_reply` with `channelId = conversation.target.channelId`, `conversationKey = conversation.key`, and `content` set to the reply. Pass `conversation.target.replyToMessageId` as `replyToMessageId` when present. A message reference must be usable in the destination channel. The bridge chunks reply contents into messages of up to 2,000 characters.
 
 ## Run the first smoke test
 
 1. Confirm `/healthz` locally and configure the connector with the active tunnel URL. Check that the connector lists the five tools.
 2. As the allowed user in the test channel, type a real mention such as `@YourBot Reply with smoke-test OK`. Allow at least 3 seconds between attempts with the sample cooldown.
-3. Look for an initial typing indicator in the source channel and a thread named `Grok • <trigger-message-id>`, or reuse of an existing destination for that conversation. Guild messages without a real mention are ignored.
+3. Look for an initial typing indicator in the source channel. Guild messages without a real mention are ignored.
 4. In the routine's run view, check that it received the POST with the fields above. The routine must accept the request with a 2xx status. An HTTP success alone does not post a Discord message.
-5. Check that the routine called `discord_reply` with the thread ID and conversation key. Look for `smoke-test OK` in the thread. An MCP 401 points to the Bearer header or token. An MCP 403 points to the HTTP Origin or peer IP filters. A tool-level destination denial points to the Discord allowlists or mismatched conversation details.
+5. Check that the routine called `discord_reply` with the channel ID, conversation key, and triggering message ID. Look for `smoke-test OK` as a Discord reply to the mention in the same channel. An MCP 401 points to the Bearer header or token. An MCP 403 points to the HTTP Origin or peer IP filters. A tool-level destination denial points to the Discord allowlists or mismatched conversation details.
 6. Stop the bridge and tunnel with Ctrl-C when finished.
 
 PR #3 keeps conversations, rate limits, and dispatch queues in process memory. Restarting clears that state. It has no SQLite persistence, `/new` command, reminder scheduler, or automatic fallback reply from the webhook response. Outbound MCP tools deny private threads. Verify the live Grok Bot connector's compatibility during the smoke test, including Bearer headers and stateless Streamable HTTP. Only configured routine URLs are called.

@@ -9,6 +9,6 @@ export interface Conversation {
   target: ChatLocation;
 }
 
-export function conversationKeyFor(location: ChatLocation, userId: string, botId: string): string {
-  return JSON.stringify([location.channelId, userId, botId]);
+export function conversationKeyFor(location: ChatLocation, userId: string, botId: string, mode?: "inline"): string {
+  return JSON.stringify([location.channelId, userId, botId, ...(mode ? [mode] : [])]);
 }

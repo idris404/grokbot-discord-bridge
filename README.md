@@ -31,7 +31,7 @@ CI runs ESLint's `no-restricted-imports` rules on the domain and application lay
 
 ### What the bridge supports
 
-- Guild mentions collect recent context, show typing, and create or reuse a Discord thread. Allowlisted DM users can write directly without a mention.
+- Guild mentions collect recent context, show typing, and reply in the same channel by default. Mentions in existing threads stay in those threads. Allowlisted DM users can write directly without a mention.
 - `/ask` submits prompts, `/remind` records and hands off a reminder request, `/new` rotates the upstream conversation ID, and `/status` shows local readiness, route, conversation ID, and remaining attempt budgets.
 - SQLite keeps conversation mappings and reminder metadata across restarts. `/new` keeps the Discord destination and MCP key stable while subsequent prompts omit history from before the reset.
 - The routine can reply, send a proactive DM or channel message, fetch history, show typing, react, or upload a file through MCP.
@@ -80,6 +80,7 @@ Use [the example bots config](bots.config.example.json) to set:
 - `allowlist.guilds` entries with `channelIds` and optional `roleIds`. A supplied role list requires a match. An empty role list denies all guild senders. Threads inherit their parent channel for the allowlist. Add the test account to `allowlist.dmUserIds` for direct and proactive DMs.
 - `routing.channels`, `routing.roles`, and `routing.defaultBotId`. For a new conversation, an explicit `/ask bot:<name>` wins, followed by channel, configured role, and default. An existing unambiguous thread can reuse its bot. Every route must reference a configured bot. Remove any unused example bot and its route entries.
 - `bots.<name>.webhook` with your routine URL, auth mode, payload field names, and optional timeout and retry overrides. Use the same `routineId` for bots that share an upstream routine. It defaults to the bot name.
+- `bots.<name>.replyMode` controls guild channel mentions. The default `"inline"` replies to the triggering message in the channel. Set `"thread"` to create or reuse a thread. Existing configs can omit this field.
 - `historyLimit` for the number of prior guild messages to include (default 10, range 0–99) and `userCooldownMs` for the dispatch cooldown (default 3000).
 
 The bridge registers `/ask`, `/remind`, `/new`, and `/status` at startup. To run registration on its own, export `DISCORD_APPLICATION_ID` and `DISCORD_BOT_TOKEN` in the shell and run:
@@ -103,7 +104,7 @@ Every POST adds `Content-Type: application/json` and `Idempotency-Key`, the hexa
 | `header` | `<auth.name>: <webhook-secret>` from `auth.tokenEnv`. |
 | `hmac-sha256` | `X-Grok-Signature: <hex HMAC-SHA256 of the exact JSON request body>` using `auth.secretEnv`. |
 
-For the example primary bot, the field mapping is `message`, `history`, and `conversation`. This is a guild-thread example with an inbound attachment:
+For the example primary bot, the field mapping is `message`, `history`, and `conversation`. This is an inline guild-channel example with an inbound attachment:
 
 ```json
 {
@@ -122,15 +123,15 @@ For the example primary bot, the field mapping is `message`, `history`, and `con
     }
   ],
   "conversation": {
-    "key": "[\"100000000000000003\",\"100000000000000001\",\"primary\"]",
+    "key": "[\"100000000000000003\",\"100000000000000001\",\"primary\",\"inline\"]",
     "conversationId": "<upstream-conversation-id>",
     "botId": "primary",
     "userId": "100000000000000001",
     "target": {
       "kind": "guild",
-      "channelId": "100000000000000005",
+      "channelId": "100000000000000003",
       "guildId": "100000000000000002",
-      "parentChannelId": "100000000000000003"
+      "replyToMessageId": "100000000000000005"
     }
   },
   "attachments": [
@@ -146,7 +147,7 @@ For the example primary bot, the field mapping is `message`, `history`, and `con
 ```
 
 - Timestamps use Unix milliseconds. With `payload.messageFormat: "text"`, the mapped message field is the content string. Otherwise it is the four-field message object shown here. History contains prior message objects. DMs use empty history and a target shaped as `{ "kind": "dm", "channelId": "<dm-channel-id>", "userId": "<recipient-user-id>" }`.
-- `conversation.key` encodes `[sourceChannelId, authorId, botId]` as a JSON string and is used as the MCP `conversationKey`. `conversation.conversationId` identifies the upstream session and changes on `/new`. Following a reset, `conversation.historySince` can carry the reset timestamp.
+- `conversation.key` is scoped by channel, author, and bot. Pass the JSON-encoded key unchanged as MCP `conversationKey`. Inline channel conversations have an additional `"inline"` element so they can coexist with existing thread conversations. `conversation.conversationId` identifies the upstream session and changes on `/new`. Following a reset, `conversation.historySince` can carry the reset timestamp.
 - The attachment array is present when attachments pass validation. Override its field with `payload.attachments`. The unconfigured name is `attachments`, or `_attachments` if an existing mapping already uses that name. Each attachment's `contentType` is optional.
 - A `/remind` POST includes `conversation.reminder` with `id`, `routineId`, `userId`, `conversationKey`, `dueAt`, and `content`. The routine must schedule the later MCP call. The bridge persists that request metadata.
 
@@ -168,8 +169,9 @@ is unavailable.
 
 For a normal prompt, use recent history when it helps and prepare a concise
 answer. Call discord_reply with channelId = conversation.target.channelId,
-conversationKey = conversation.key, and content = the answer. Leave
-messageId unset for a thread reply. Send the answer through MCP.
+conversationKey = conversation.key, and content = the answer. If
+conversation.target.replyToMessageId is present, also pass it as
+replyToMessageId to reference the triggering Discord message.
 ```
 
 ## 4. Start the bridge and connect MCP
@@ -201,7 +203,7 @@ In a Grok Bot connector that supports custom request headers, select **Streamabl
 
 | MCP tool | Inputs |
 | --- | --- |
-| `discord_reply` | `channelId`, `content`, and a `conversationKey` or `messageId`. |
+| `discord_reply` | `channelId`, `content`, and at least one of `conversationKey`, `replyToMessageId`, or legacy `messageId`. A conversation key alone posts a normal message. |
 | `discord_send` | Exactly one of `channelId` or `userId`, plus `content` and optional `conversationKey`. |
 | `discord_typing` | `channelId`, optional `conversationKey`. |
 | `discord_history` | `channelId`, optional `limit` (1–100, default 10), optional `conversationKey`. |

@@ -86,10 +86,18 @@ export async function startBridge(env: Readonly<Record<string, string | undefine
     );
     const server = serve({ fetch: app.fetch, hostname: mcp.MCP_HOST, port: mcp.MCP_PORT });
     if (!server.listening) await once(server, "listening");
+    let stopping: Promise<void> | undefined;
     return () => {
-      feedback.close();
-      chat.close();
-      server.close(() => conversations.close());
+      stopping ??= (async () => {
+        feedback.close();
+        try {
+          await handleInbound.close();
+        } finally {
+          chat.close();
+          server.close(() => conversations.close());
+        }
+      })();
+      return stopping;
     };
   } catch (error) {
     feedback.close();

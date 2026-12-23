@@ -31,6 +31,7 @@ export interface ChatPlatformPort {
 export interface AgentDispatchRequest {
   conversation: Conversation;
   message: InboundMessage;
+  messages?: readonly InboundMessage[];
   history: readonly ChatMessage[];
   receivedAt: number;
   source?: "message" | "command";

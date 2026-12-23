@@ -49,13 +49,13 @@ afterEach(async () => {
 });
 
 describe("package.json publish readiness", () => {
-  it("declares the CLI binary, dist files allowlist, Node 24 engine, and prepublish gates", async () => {
+  it("declares the CLI binary, package files allowlist, Node 24 engine, and prepublish gates", async () => {
     expect(pkg.name).toBe("grokbot-discord-bridge");
     expect(pkg.private).toBe(false);
     expect(pkg.license).toBe("MIT");
     expect(pkg.engines).toEqual({ node: ">=24" });
     expect(pkg.bin).toEqual({ "grokbot-discord-bridge": "dist/main/cli.js" });
-    expect(pkg.files).toEqual(["dist"]);
+    expect(pkg.files).toEqual(["dist", "GROKBOT-INSTALL.md", "docs/"]);
     expect(pkg.scripts.prepack).toContain("npm run build");
     expect(pkg.scripts.prepublishOnly).toBe("npm run typecheck && npm run lint && npm test && npm run build");
 

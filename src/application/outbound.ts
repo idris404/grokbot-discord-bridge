@@ -1,5 +1,5 @@
 import {
-  discordMessageLimit, isAllowed, prepareOutboundFile,
+  discordMessageLimit, isAllowed, isDmUserAllowed, prepareOutboundFile,
   type Allowlist, type ChatLocation, type OutboundFile, type ProactiveTarget,
 } from "../domain/index.js";
 import type { ChatPlatformPort, ClockPort, ConversationExchangeRepositoryPort, ConversationRepositoryPort } from "./ports.js";
@@ -31,7 +31,7 @@ export class AuthorizeOutboundTarget {
 
     let location: ChatLocation | undefined;
     if (userId !== undefined) {
-      if (!this.allowlist.dmUserIds.includes(userId) || (conversation && (
+      if (!isDmUserAllowed(this.allowlist, userId, this.conversations) || (conversation && (
         conversation.target.kind !== "dm" || conversation.userId !== userId
       ))) throw new OutboundAccessDeniedError();
 
@@ -62,7 +62,7 @@ export class AuthorizeOutboundTarget {
       ? await this.chat.getMemberRoleIds(location.guildId, conversation.userId)
       : [];
 
-    if (!isAllowed(this.allowlist, location, roleIds)) throw new OutboundAccessDeniedError();
+    if (!isAllowed(this.allowlist, location, roleIds, this.conversations)) throw new OutboundAccessDeniedError();
     return location;
   }
 }

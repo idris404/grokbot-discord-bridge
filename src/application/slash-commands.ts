@@ -1,6 +1,6 @@
-import { isAllowed, type Allowlist, type InboundMessage } from "../domain/index.js";
+import { isAllowed, type Allowlist, type DmAllowlistReader, type InboundMessage } from "../domain/index.js";
 import type { HandleInboundMessageUseCase } from "./handle-inbound-message.js";
-import type { ClockPort, ConversationRepositoryPort, RoutineBudgetPort } from "./ports.js";
+import type { ClockPort, ConversationRepositoryPort, DmAllowlistPort, RoutineBudgetPort } from "./ports.js";
 import type { RotateConversationInput } from "./rotate-conversation.js";
 import { locateRoutedConversation, type MultiBotRoutingUseCase } from "./route-routine.js";
 
@@ -16,8 +16,8 @@ function commandMessage(context: SlashCommandContext, content: string): InboundM
   };
 }
 
-function allowed(allowlist: Allowlist, { location, userId, roleIds }: RotateConversationInput): boolean {
-  return (location.kind !== "dm" || location.userId === userId) && isAllowed(allowlist, location, roleIds);
+function allowed(allowlist: Allowlist, { location, userId, roleIds }: RotateConversationInput, dmUsers?: DmAllowlistReader): boolean {
+  return (location.kind !== "dm" || location.userId === userId) && isAllowed(allowlist, location, roleIds, dmUsers);
 }
 
 export class AskUseCase {
@@ -56,10 +56,11 @@ export class RemindUseCase {
     private readonly routines: RoutineBudgetPort,
     private readonly allowlist: Allowlist,
     private readonly clock: ClockPort,
+    private readonly dmAllowlist?: DmAllowlistPort,
   ) {}
 
   async execute(context: SlashCommandContext, when: string, content: string, explicitBotId?: string): Promise<ReminderResult> {
-    if (!allowed(this.allowlist, context)) return { state: "ignored" };
+    if (!allowed(this.allowlist, context, this.dmAllowlist)) return { state: "ignored" };
     const due = dueAt(when, this.clock.now());
     if (due === undefined || !content.trim()) return { state: "invalid-reminder" };
 
@@ -81,13 +82,13 @@ export class StatusUseCase {
   ) {}
 
   async execute(context: RotateConversationInput) {
-    if (!allowed(this.allowlist, context)) return { state: "denied" } as const;
+    if (!allowed(this.allowlist, context, this.conversations)) return { state: "denied" } as const;
     const { botId, conversation } = await locateRoutedConversation(this.conversations, this.routing, context);
 
     return {
       state: "ready" as const,
       botId,
-      conversationId: conversation && isAllowed(this.allowlist, conversation.target, context.roleIds)
+      conversationId: conversation && isAllowed(this.allowlist, conversation.target, context.roleIds, this.conversations)
         ? conversation.conversationId
         : undefined,
       budget: botId === undefined ? undefined : this.routines.remainingBudget(botId),

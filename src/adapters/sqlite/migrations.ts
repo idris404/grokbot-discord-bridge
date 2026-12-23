@@ -48,6 +48,23 @@ const migrations = [
 
     CREATE INDEX exchanges_by_conversation_time ON conversation_exchanges (conversation_key, created_at, message_id);
   `,
+  `
+    CREATE TABLE dm_pairing_codes (
+      code TEXT PRIMARY KEY NOT NULL CHECK (
+        length(code) = 6 AND code GLOB '[A-Z0-9][A-Z0-9][A-Z0-9][A-Z0-9][A-Z0-9][A-Z0-9]'
+      ),
+      user_id TEXT NOT NULL UNIQUE,
+      created_at INTEGER NOT NULL,
+      expires_at INTEGER NOT NULL CHECK (expires_at > created_at)
+    ) STRICT;
+
+    CREATE INDEX dm_pairing_codes_by_expiry ON dm_pairing_codes (expires_at);
+
+    CREATE TABLE dm_allowlist (
+      user_id TEXT PRIMARY KEY NOT NULL,
+      approved_at INTEGER NOT NULL
+    ) STRICT;
+  `,
 ];
 
 export function migrate(database: DatabaseSync): void {

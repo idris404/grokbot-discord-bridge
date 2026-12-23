@@ -22,10 +22,10 @@ export class RotateConversationUseCase {
   async execute(input: RotateConversationInput): Promise<RotationResult> {
     const { location, userId, roleIds } = input;
     if (location.kind === "dm" && location.userId !== userId) return "denied";
-    if (!isAllowed(this.allowlist, location, roleIds)) return "denied";
+    if (!isAllowed(this.allowlist, location, roleIds, this.conversations)) return "denied";
 
     const { conversation } = await locateRoutedConversation(this.conversations, this.routing, input);
-    if (!conversation || !isAllowed(this.allowlist, conversation.target, roleIds)) return "no-conversation";
+    if (!conversation || !isAllowed(this.allowlist, conversation.target, roleIds, this.conversations)) return "no-conversation";
 
     const rotated = await this.conversations.rotate(conversation.key, this.newConversationId(), this.clock.now());
     return rotated ? "rotated" : "no-conversation";

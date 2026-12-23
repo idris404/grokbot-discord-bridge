@@ -2,8 +2,9 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { z } from "zod";
 import {
-  OutboundAccessDeniedError, type AddReactionUseCase, type FetchHistoryUseCase,
-  type SendFileUseCase, type SendProactiveMessageUseCase, type SendReplyUseCase, type TriggerTypingUseCase,
+  DmPairingError, OutboundAccessDeniedError, type AddReactionUseCase, type ApproveDmPairingUseCase,
+  type FetchHistoryUseCase, type SendFileUseCase, type SendProactiveMessageUseCase, type SendReplyUseCase,
+  type TriggerTypingUseCase,
 } from "../../application/index.js";
 import { discordMessageLimit, maxOutboundFileBytes } from "../../domain/index.js";
 import { discordIdSchema } from "../config/bridge-config.js";
@@ -15,6 +16,7 @@ export interface DiscordToolUseCases {
   history: FetchHistoryUseCase;
   typing: TriggerTypingUseCase;
   react: AddReactionUseCase;
+  approvePairing?: ApproveDmPairingUseCase;
 }
 
 const target = {
@@ -54,7 +56,9 @@ async function call(action: () => Promise<unknown>): Promise<CallToolResult> {
     const result = await action();
     return { content: [{ type: "text", text: result === undefined ? "OK" : JSON.stringify(result) }] };
   } catch (error) {
-    const text = error instanceof OutboundAccessDeniedError ? error.message : "Discord operation failed";
+    const text = error instanceof OutboundAccessDeniedError || error instanceof DmPairingError
+      ? error.message
+      : "Discord operation failed";
     return { isError: true, content: [{ type: "text", text }] };
   }
 }
@@ -102,5 +106,15 @@ export function createDiscordToolServer(useCases: DiscordToolUseCases): McpServe
     description: "Add an emoji reaction to a message in an allowed Discord channel",
     inputSchema: { ...target, messageId: discordIdSchema, emoji: z.string().trim().min(1).max(128) },
   }, (input) => call(() => useCases.react.execute(input)));
+
+  server.registerTool("discord_approve_pairing", {
+    description: "Approve a 6-character DM pairing code and add its Discord user to the persisted DM allowlist",
+    inputSchema: {
+      code: z.string().trim().min(1).max(64).describe("6-character pairing code shown to the Discord DM user"),
+    },
+  }, ({ code }) => call(async () => {
+    if (!useCases.approvePairing) throw new DmPairingError("DM pairing is not configured");
+    return useCases.approvePairing.execute(code);
+  }));
   return server;
 }

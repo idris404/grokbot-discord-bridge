@@ -39,6 +39,27 @@ export class RoutineDeliveryError extends Error {
   }
 }
 
+export interface DmAllowlistPort {
+  isDmUserAllowed(userId: string): boolean;
+}
+
+export interface DmPairingRecord {
+  code: string;
+  userId: string;
+  createdAt: number;
+  expiresAt: number;
+}
+
+export type DmPairingApprovalResult =
+  | { status: "approved"; userId: string; approvedAt: number }
+  | { status: "invalid" | "expired" };
+
+export interface DmPairingRepositoryPort extends DmAllowlistPort {
+  findPendingDmPairing(userId: string): DmPairingRecord | undefined;
+  saveDmPairingCode(userId: string, createdAt: number, expiresAt: number, generateCode: () => string): DmPairingRecord;
+  approveDmPairing(code: string, now: number): DmPairingApprovalResult;
+}
+
 export interface ConversationRepositoryPort {
   find(key: string): Promise<Conversation | undefined>;
   listByTarget(channelId: string, userId: string): Promise<readonly Conversation[]>;
@@ -47,6 +68,7 @@ export interface ConversationRepositoryPort {
   saveReminder(reminder: Reminder): void;
   rotate(key: string, conversationId: string, at: number): Promise<boolean>;
   getOrCreate(key: string, create: () => Promise<Conversation>): Promise<Conversation>;
+  isDmUserAllowed?(userId: string): boolean;
 }
 
 export interface ConversationExchangeRepositoryPort {

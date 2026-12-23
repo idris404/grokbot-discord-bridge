@@ -1,9 +1,16 @@
-import type { ConversationRepositoryPort } from "../../application/index.js";
-import type { Conversation, Reminder } from "../../domain/index.js";
+import type {
+  ConversationRepositoryPort,
+  DmPairingApprovalResult,
+  DmPairingRecord,
+  DmPairingRepositoryPort,
+} from "../../application/index.js";
+import { normalizePairingCode, type Conversation, type Reminder } from "../../domain/index.js";
 
-export class InMemoryConversationRepository implements ConversationRepositoryPort {
+export class InMemoryConversationRepository implements ConversationRepositoryPort, DmPairingRepositoryPort {
   private readonly conversations = new Map<string, Conversation>();
   readonly reminders = new Map<string, Reminder>();
+  readonly pairedDmUsers = new Map<string, number>();
+  private readonly pairingCodes = new Map<string, DmPairingRecord>();
   private readonly pending = new Map<string, Promise<Conversation>>();
 
   async find(key: string): Promise<Conversation | undefined> {
@@ -67,5 +74,45 @@ export class InMemoryConversationRepository implements ConversationRepositoryPor
     }).finally(() => this.pending.delete(key));
     this.pending.set(key, pending);
     return pending;
+  }
+
+  isDmUserAllowed(userId: string): boolean {
+    return this.pairedDmUsers.has(userId);
+  }
+
+  findPendingDmPairing(userId: string): DmPairingRecord | undefined {
+    for (const record of this.pairingCodes.values()) {
+      if (record.userId === userId) return { ...record };
+    }
+    return undefined;
+  }
+
+  saveDmPairingCode(userId: string, createdAt: number, expiresAt: number, generateCode: () => string): DmPairingRecord {
+    for (const [code, record] of this.pairingCodes) {
+      if (record.expiresAt <= createdAt || record.userId === userId) this.pairingCodes.delete(code);
+    }
+    for (let attempt = 0; attempt < 8; attempt++) {
+      const code = normalizePairingCode(generateCode());
+      if (!code) throw new Error("Generated DM pairing code is invalid");
+      if (this.pairingCodes.has(code)) continue;
+      const record = { code, userId, createdAt, expiresAt };
+      this.pairingCodes.set(code, record);
+      return { ...record };
+    }
+    throw new Error("Could not allocate a unique DM pairing code");
+  }
+
+  approveDmPairing(code: string, now: number): DmPairingApprovalResult {
+    const normalized = normalizePairingCode(code);
+    if (!normalized) return { status: "invalid" };
+    const existing = this.pairingCodes.get(normalized);
+    for (const [key, record] of this.pairingCodes) {
+      if (record.expiresAt <= now) this.pairingCodes.delete(key);
+    }
+    if (!existing) return { status: "invalid" };
+    if (existing.expiresAt <= now) return { status: "expired" };
+    this.pairingCodes.delete(normalized);
+    if (!this.pairedDmUsers.has(existing.userId)) this.pairedDmUsers.set(existing.userId, now);
+    return { status: "approved", userId: existing.userId, approvedAt: now };
   }
 }

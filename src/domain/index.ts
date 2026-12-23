@@ -9,3 +9,4 @@ export * from "./rate-limit.js";
 export * from "./redact.js";
 export * from "./reminder.js";
 export * from "./attachment.js";
+export * from "./pairing.js";

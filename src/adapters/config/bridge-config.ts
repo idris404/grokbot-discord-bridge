@@ -59,6 +59,11 @@ const botsSchema = z.strictObject({
     dmUserIds: z.array(discordIdSchema),
     guilds: z.record(discordIdSchema, guildPolicy),
   }),
+  conversation: z.strictObject({
+    replyToBotTrigger: z.boolean().default(false),
+    replyWindowMinutes: z.number().int().min(1).max(1440).default(30),
+    replyChannelIds: z.array(discordIdSchema).optional(),
+  }).prefault({}),
   recapLimit: recapLimit.default(10),
   historyLimit: z.number().int().min(0).max(99).default(30),
   routing: z.strictObject({

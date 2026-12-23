@@ -4,7 +4,7 @@
     "module": "NodeNext",
     "moduleResolution": "NodeNext",
     "strict": true,
-    "types": [],
+    "types": ["node"],
     "rootDir": "src",
     "outDir": "dist",
     "noEmitOnError": true

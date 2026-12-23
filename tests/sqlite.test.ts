@@ -133,13 +133,27 @@ describe("SQLite reminders and migrations", () => {
     const database = new DatabaseSync(":memory:");
     const original = setup(database);
     original.save(conversation);
-    database.exec("DROP TABLE reminders; PRAGMA user_version = 1;");
+    database.exec("DROP TABLE reminders; ALTER TABLE conversations DROP COLUMN binding_mode; PRAGMA user_version = 1;");
     migrate(database);
-    expect(database.prepare("PRAGMA user_version").get()?.user_version).toBe(2);
+    expect(database.prepare("PRAGMA user_version").get()?.user_version).toBe(3);
     expect(await original.find(conversation.key)).toEqual(conversation);
     original.saveReminder(reminder);
     migrate(database);
     expect(original.listReminders(conversation.key)).toEqual([reminder]);
+  });
+
+  it("upgrades version 2 without dropping conversation mappings or reminders and defaults bindings to routed", async () => {
+    const database = new DatabaseSync(":memory:");
+    const repository = setup(database);
+    repository.save(conversation);
+    repository.saveReminder(reminder);
+    database.exec("ALTER TABLE conversations DROP COLUMN binding_mode; PRAGMA user_version = 2;");
+
+    migrate(database);
+    expect(database.prepare("PRAGMA user_version").get()?.user_version).toBe(3);
+    expect(database.prepare("SELECT binding_mode FROM conversations").get()?.binding_mode).toBe("routed");
+    expect(await repository.find(conversation.key)).toEqual(conversation);
+    expect(repository.listReminders(conversation.key)).toEqual([reminder]);
   });
 
   it("rolls back a failed migration without leaving a partial schema or bumped version", () => {

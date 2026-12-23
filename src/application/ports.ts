@@ -24,6 +24,7 @@ export interface AgentDispatchRequest {
   message: InboundMessage;
   history: readonly ChatMessage[];
   receivedAt: number;
+  source?: "message" | "command";
   recap?: readonly ConversationExchange[];
   replyToMessageId?: string;
   reminder?: Reminder;

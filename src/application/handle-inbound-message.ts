@@ -94,7 +94,7 @@ export class HandleInboundMessageUseCase {
     const key = conversationKeyFor(location, message.authorId, botId, inline ? "inline" : undefined);
     let history: readonly ChatMessage[] = [];
     if (location.kind === "guild") {
-      if (source === "message") await this.chat.triggerTyping(location);
+      if (source === "message") void this.chat.triggerTyping(location).catch(() => {});
       if (!reminderDraft && this.settings.historyLimit > 0) {
         const requested = this.settings.historyLimit + (source === "message" ? 1 : 0);
         const recent = await this.chat.fetchHistory(location, requested);
@@ -126,7 +126,7 @@ export class HandleInboundMessageUseCase {
       history = history.filter((entry) => entry.createdAt > historySince);
     }
 
-    if (source === "command" && !reminderDraft) await this.chat.triggerTyping(conversation.target);
+    if (source === "command" && !reminderDraft) void this.chat.triggerTyping(conversation.target).catch(() => {});
 
     const reminder = reminderDraft ? { ...reminderDraft, conversationKey: conversation.key } : undefined;
     if (reminder) this.conversations.saveReminder(reminder);
@@ -136,7 +136,7 @@ export class HandleInboundMessageUseCase {
       : message;
     try {
       await this.gateway.dispatch({
-        conversation, message: outboundMessage, history, receivedAt,
+        conversation, message: outboundMessage, history, receivedAt, source,
         ...(inline ? { replyToMessageId: message.id } : {}),
         ...(reminder ? { reminder } : {}),
       });

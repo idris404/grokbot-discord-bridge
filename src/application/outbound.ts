@@ -3,6 +3,7 @@ import {
   type Allowlist, type ChatLocation, type OutboundFile, type ProactiveTarget,
 } from "../domain/index.js";
 import type { ChatPlatformPort, ClockPort, ConversationExchangeRepositoryPort, ConversationRepositoryPort } from "./ports.js";
+import type { ConversationFeedback } from "./conversation-feedback.js";
 
 export interface OutboundTarget {
   channelId: string;
@@ -72,6 +73,7 @@ export class SendReplyUseCase {
     private readonly chat: ChatPlatformPort,
     private readonly authorize: AuthorizeOutboundTarget,
     private readonly exchanges?: { repository: ConversationExchangeRepositoryPort; clock: ClockPort },
+    private readonly feedback?: ConversationFeedback,
   ) {}
 
   async execute(input: OutboundTarget & { content: string; messageId?: string }): Promise<void> {
@@ -80,6 +82,7 @@ export class SendReplyUseCase {
     }
     const location = await this.authorize.execute(input);
     await this.chat.sendMessage(location, input.content, input.messageId);
+    this.feedback?.delivered(input);
     if (input.messageId && this.exchanges) {
       this.exchanges.repository.markExchangeReplied(
         location.channelId, input.messageId, this.exchanges.clock.now(), input.conversationKey,

@@ -5,6 +5,7 @@ import {
   RoutineDeliveryError, type AgentDispatchRequest, type AgentGatewayPort, type ClockPort,
   type ConversationExchangeRepositoryPort, type ConversationRepositoryPort, type RoutineBudgetPort, type RoutineWebhookPort,
 } from "./ports.js";
+import type { ConversationFeedback } from "./conversation-feedback.js";
 
 export class MultiBotRoutingUseCase {
   private readonly botIds: ReadonlySet<string>;
@@ -58,6 +59,7 @@ export class DispatchRoutineUseCase implements AgentGatewayPort, RoutineBudgetPo
     private readonly routineIdsByBot: ReadonlyMap<string, string>,
     private readonly fallback?: { bots: ReadonlyMap<string, string>; log(message: string): void },
     private readonly recap?: { repository: ConversationExchangeRepositoryPort; limit: number },
+    private readonly feedback?: ConversationFeedback,
   ) {}
 
   routineIdFor(botId: string): string | undefined {
@@ -83,14 +85,20 @@ export class DispatchRoutineUseCase implements AgentGatewayPort, RoutineBudgetPo
       const recap = this.recap && this.recap.limit > 0
         ? this.recap.repository.recordExchange(conversation, request.message, this.recap.limit)
         : undefined;
-      await this.deliver({
-        ...request,
-        ...(recap?.length ? { recap } : {}),
-        beforeRetry: () => {
-          const retryDecision = this.limiter.tryRetry(routineId, this.clock.now());
-          if (retryDecision !== "accepted") throw new RoutineRateLimitError(retryDecision);
-        },
-      });
+      const cancel = this.feedback?.start(request);
+      try {
+        await this.deliver({
+          ...request,
+          ...(recap?.length ? { recap } : {}),
+          beforeRetry: () => {
+            const retryDecision = this.limiter.tryRetry(routineId, this.clock.now());
+            if (retryDecision !== "accepted") throw new RoutineRateLimitError(retryDecision);
+          },
+        });
+      } catch (error) {
+        cancel?.();
+        throw error;
+      }
     });
     const queueTail = dispatch.catch(() => {});
     this.pendingByChannel.set(channelId, queueTail);

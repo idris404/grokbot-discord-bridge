@@ -43,6 +43,8 @@
     "grokbot-discord-bridge": "dist/main/cli.js"
   },
   "files": [
-    "dist"
+    "dist",
+    "GROKBOT-INSTALL.md",
+    "docs/"
   ]
 }

@@ -235,11 +235,11 @@ describe("supervised up command", () => {
       'const count = existsSync(marker) ? readFileSync(marker, "utf8").trim().split("\\n").filter(Boolean).length : 0;',
       'appendFileSync(marker, `start-${count + 1}\\n`);',
       'if (count === 0) process.exit(1);',
-      'process.stdout.write("BRIDGE_READY\\n");',
       'process.on("SIGTERM", () => {',
       '  appendFileSync(marker, "clean-sigterm\\n");',
       '  process.exit(0);',
       '});',
+      'process.stdout.write("BRIDGE_READY\\n");',
       'setInterval(() => {}, 1_000);',
     ].join("\n"));
 

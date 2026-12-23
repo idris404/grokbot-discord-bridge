@@ -12,7 +12,7 @@ export interface ChatMessage {
   id: string;
   authorId: string;
   authorName?: string;
-  attachments?: readonly Pick<InboundAttachment, "id" | "filename" | "contentType">[];
+  attachments?: readonly Pick<InboundAttachment, "id" | "filename" | "contentType" | "isVoiceMessage" | "durationSecs">[];
   content: string;
   createdAt: number;
 }

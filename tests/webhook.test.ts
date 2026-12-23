@@ -1,0 +1,113 @@
+import { createHmac } from "node:crypto";
+import { describe, expect, it, vi } from "vitest";
+import example from "../bots.config.example.json";
+import { parseBotsConfig, type RoutineWebhookConfig } from "../src/adapters/config/bridge-config.js";
+import { RoutineWebhookGateway } from "../src/adapters/webhook/routine-webhook-gateway.js";
+import type { AgentDispatchRequest } from "../src/application/index.js";
+
+const webhook = parseBotsConfig(example).bots.primary.webhook;
+const credential = "synthetic-webhook-credential";
+const request: AgentDispatchRequest = {
+  conversation: { key: "key", botId: "primary", userId: "user", target: { kind: "dm", channelId: "dm", userId: "user" } },
+  message: {
+    id: "message", authorId: "user", content: "hello", createdAt: 0, location: { kind: "dm", channelId: "dm", userId: "user" },
+    roleIds: [], mentionsBot: false, fromBot: false,
+  },
+  history: [{ id: "older", authorId: "user", content: "earlier", createdAt: 0 }],
+  receivedAt: 1,
+};
+
+function setup(overrides: Partial<RoutineWebhookConfig> = {}) {
+  const send = vi.fn<typeof fetch>().mockResolvedValue(new Response(null, { status: 204 }));
+  const wait = vi.fn<(ms: number) => Promise<void>>().mockResolvedValue(undefined);
+  const config = { ...webhook, ...overrides };
+  const gateway = new RoutineWebhookGateway(
+    { primary: { webhook: config } },
+    { PRIMARY_WEBHOOK_TOKEN: credential, KEY: credential },
+    { now: () => 0 },
+    send,
+    wait,
+  );
+  return { send, wait, gateway };
+}
+
+describe("routine webhook adapter", () => {
+  it("POSTs to the configured URL with Bearer auth and mapped payload fields", async () => {
+    const { gateway, send } = setup({ payload: { message: "text", context: "recent", conversation: "route", messageFormat: "text" } });
+    await gateway.dispatch(request);
+    const [url, options] = send.mock.calls[0];
+    expect(url).toBe(webhook.url);
+    expect(options).toMatchObject({ method: "POST", redirect: "error", signal: expect.any(AbortSignal) });
+    expect(new Headers(options?.headers).get("authorization")).toBe(`Bearer ${credential}`);
+    expect(JSON.parse(String(options?.body))).toEqual({ text: "hello", recent: request.history, route: request.conversation });
+  });
+
+  it("supports configurable header auth", async () => {
+    const { gateway, send } = setup({ auth: { type: "header", name: "X-Routine-Secret", tokenEnv: "KEY" } });
+    await gateway.dispatch(request);
+    const headers = new Headers(send.mock.calls[0][1]?.headers);
+    expect(headers.get("x-routine-secret")).toBe(credential);
+    expect(headers.get("authorization")).toBeNull();
+  });
+
+  it("signs the exact serialized body with HMAC-SHA256", async () => {
+    const { gateway, send } = setup({ auth: { type: "hmac-sha256", secretEnv: "KEY" } });
+    await gateway.dispatch(request);
+    const options = send.mock.calls[0][1];
+    const expected = createHmac("sha256", credential).update(String(options?.body)).digest("hex");
+    expect(new Headers(options?.headers).get("x-grok-signature")).toBe(expected);
+  });
+
+  it("retries 5xx and 429 with exponential delay, Retry-After, and a stable idempotency key", async () => {
+    const { gateway, send, wait } = setup({ maxRetries: 3 });
+    send.mockResolvedValueOnce(new Response(null, { status: 503 }));
+    send.mockResolvedValueOnce(new Response(null, { status: 500 }));
+    send.mockResolvedValueOnce(new Response(null, { status: 429, headers: { "Retry-After": "2" } }));
+    const beforeRetry = vi.fn();
+    await gateway.dispatch({ ...request, beforeRetry });
+    expect(wait.mock.calls).toEqual([[250], [500], [2_000]]);
+    expect(beforeRetry).toHaveBeenCalledTimes(3);
+    const ids = send.mock.calls.map(([, options]) => new Headers(options?.headers).get("idempotency-key"));
+    expect(new Set(ids).size).toBe(1);
+    expect(ids[0]).toMatch(/^[a-f0-9]{64}$/);
+  });
+
+  it("stops a retry when the limiter denies it", async () => {
+    const { gateway, send } = setup();
+    send.mockResolvedValueOnce(new Response(null, { status: 503 }));
+    await expect(gateway.dispatch({ ...request, beforeRetry: () => { throw new Error("limit"); } })).rejects.toThrow("limit");
+    expect(send).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([401, 403, 404])("does not retry HTTP %i or expose the response body", async (status) => {
+    const { gateway, send, wait } = setup();
+    send.mockResolvedValueOnce(new Response(credential, { status }));
+    await expect(gateway.dispatch(request)).rejects.toThrow(new Error(`Routine webhook returned HTTP ${status}`));
+    expect(wait).not.toHaveBeenCalled();
+  });
+
+  it("stops when the retry budget or maximum delay is exceeded", async () => {
+    const { gateway, send, wait } = setup({ maxRetries: 1 });
+    send.mockImplementation(async () => new Response(null, { status: 503 }));
+    await expect(gateway.dispatch(request)).rejects.toThrow("503");
+    expect(send).toHaveBeenCalledTimes(2);
+    expect(wait).toHaveBeenCalledTimes(1);
+    send.mockResolvedValueOnce(new Response(null, { status: 429, headers: { "Retry-After": "120" } }));
+    await expect(gateway.dispatch(request)).rejects.toThrow("429");
+    expect(wait).toHaveBeenCalledTimes(1);
+  });
+
+  it("aborts timed-out requests and never exposes a raw fetch error or retries failures with unknown delivery", async () => {
+    const { gateway, send, wait } = setup({ timeoutMs: 1 });
+    send.mockImplementationOnce(async (_url, options) => new Promise((_resolve, reject) => {
+      options?.signal?.addEventListener("abort", () => reject(new Error(`raw detail: ${credential}`)), { once: true });
+    }));
+    await expect(gateway.dispatch(request)).rejects.toThrow(new Error("Routine webhook request failed or timed out"));
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(wait).not.toHaveBeenCalled();
+  });
+
+  it("rejects missing credentials at construction without exposing values", () => {
+    expect(() => new RoutineWebhookGateway({ primary: { webhook } }, {}, { now: () => 0 })).toThrow("Missing routine webhook secret");
+  });
+});

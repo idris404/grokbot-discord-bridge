@@ -9,18 +9,37 @@ const guildPolicy = z.strictObject({
   roleIds: z.array(discordIdSchema).optional(),
 });
 
-const webhook = z.strictObject({
+const secretEnv = z.string().regex(/^[A-Z][A-Z0-9_]*$/);
+const reservedHeaders = new Set([
+  "authorization", "connection", "content-length", "content-type", "host", "idempotency-key",
+  "transfer-encoding", "x-grok-signature",
+]);
+const headerName = z.string().regex(/^[!#$%&'*+.^_`|~0-9a-z-]+$/i)
+  .refine((value) => !reservedHeaders.has(value.toLowerCase()));
+
+const webhookSchema = z.strictObject({
   url: z.url({ protocol: /^https?$/ }).refine((value) => {
     const url = new URL(value);
-    return !url.username && !url.password;
+    const loopback = ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname);
+    return !url.username && !url.password && !url.hash && (url.protocol === "https:" || loopback);
   }),
   auth: z.discriminatedUnion("type", [
     z.strictObject({ type: z.literal("none") }),
-    z.strictObject({ type: z.literal("bearer"), tokenEnv: z.string().regex(/^[A-Z][A-Z0-9_]*$/) }),
+    z.strictObject({ type: z.literal("bearer"), tokenEnv: secretEnv }),
+    z.strictObject({ type: z.literal("header"), name: headerName, tokenEnv: secretEnv }),
+    z.strictObject({ type: z.literal("hmac-sha256"), secretEnv }),
   ]),
-  payload: z.strictObject({ message: fieldName, context: fieldName, conversation: fieldName })
-    .refine((fields) => new Set(Object.values(fields)).size === 3),
-});
+  payload: z.strictObject({
+    message: fieldName, context: fieldName, conversation: fieldName,
+    messageFormat: z.enum(["object", "text"]).default("object"),
+  }).refine(({ message, context, conversation }) => new Set([message, context, conversation]).size === 3),
+  timeoutMs: z.number().int().min(1).max(60_000).default(10_000),
+  maxRetries: z.number().int().min(0).max(5).default(2),
+  initialRetryDelayMs: z.number().int().min(1).max(10_000).default(250),
+  maxRetryDelayMs: z.number().int().min(1).max(60_000).default(10_000),
+}).refine((config) => config.initialRetryDelayMs <= config.maxRetryDelayMs);
+
+export type RoutineWebhookConfig = z.infer<typeof webhookSchema>;
 
 const botsSchema = z.strictObject({
   allowlist: z.strictObject({
@@ -33,7 +52,11 @@ const botsSchema = z.strictObject({
     roles: z.record(discordIdSchema, botId),
     defaultBotId: botId.optional(),
   }),
-  bots: z.record(botId, z.strictObject({ webhook })),
+  userCooldownMs: z.number().int().min(0).max(3_600_000).default(3_000),
+  bots: z.record(botId, z.strictObject({
+    routineId: z.string().min(1).max(128).optional(),
+    webhook: webhookSchema,
+  })),
 }).superRefine(({ bots, routing }, ctx) => {
   const destinations = [...Object.values(routing.channels), ...Object.values(routing.roles)];
   if (routing.defaultBotId) destinations.push(routing.defaultBotId);

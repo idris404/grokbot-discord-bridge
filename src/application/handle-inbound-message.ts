@@ -60,6 +60,11 @@ export class HandleInboundMessageUseCase {
     if (location.kind === "dm" && location.userId !== message.authorId) return "ignored";
     if (!isAllowed(this.settings.allowlist, location, roleIds, this.conversations)) return "ignored";
 
+    if (message.referenceId) {
+      const referencedMessage = await this.chat.fetchReference(location, message.referenceId);
+      if (referencedMessage) message = { ...message, referencedMessage };
+    }
+
     const candidates = await this.conversations.listByTarget(location.channelId, message.authorId);
     const selection = this.routing.select(message, candidates, explicitBotId);
     if (!selection) return "ignored";

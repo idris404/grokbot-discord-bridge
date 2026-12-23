@@ -1,5 +1,5 @@
 import {
-  AttachmentBuilder, ChannelType, Client, DiscordAPIError, Events, GatewayIntentBits, Partials,
+  AttachmentBuilder, ChannelType, Client, DiscordAPIError, Events, GatewayIntentBits, MessageType, Partials,
   RESTJSONErrorCodes, type Channel, type Message,
 } from "discord.js";
 import type { ChatPlatformPort } from "../../application/index.js";
@@ -24,10 +24,15 @@ function locationOf(channel: Channel): ChatLocation | undefined {
   }
 }
 
+function displayName(message: Message): string {
+  return message.member?.nickname ?? message.author.globalName ?? message.author.username;
+}
+
 function toChatMessage(message: Message): ChatMessage {
   return {
     id: message.id,
     authorId: message.author.id,
+    authorName: displayName(message),
     content: message.content,
     createdAt: message.createdTimestamp,
   };
@@ -85,6 +90,8 @@ export class DiscordGateway implements ChatPlatformPort {
         location,
         roleIds: message.member ? [...message.member.roles.cache.keys()] : [],
         mentionsBot,
+        ...(message.type === MessageType.Reply && message.reference?.channelId === location.channelId
+          ? { referenceId: message.reference.messageId } : {}),
         fromBot,
         ...(attachments.length ? { attachments } : {}),
       }).catch(onError);
@@ -148,6 +155,20 @@ export class DiscordGateway implements ChatPlatformPort {
     const channel = await this.getChannel(location);
     const message = await channel.messages.fetch(messageId);
     await message.react(emoji);
+  }
+
+  async fetchReference(location: ChatLocation, id: string) {
+    try {
+      const channel = await this.getChannel(location);
+      const message = await channel.messages.fetch({ message: id, force: true });
+      return {
+        id: message.id, authorId: message.author.id, authorName: displayName(message),
+        excerpt: Array.from(message.content).slice(0, 200).join(""), isBot: message.author.bot,
+      };
+    } catch {
+      // A deleted or inaccessible reference must not block the original trigger.
+      return undefined;
+    }
   }
 
   async fetchHistory(location: ChatLocation, limit: number): Promise<readonly ChatMessage[]> {

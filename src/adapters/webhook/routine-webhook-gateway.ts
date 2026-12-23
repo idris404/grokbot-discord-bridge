@@ -70,13 +70,17 @@ export class RoutineWebhookGateway implements RoutineWebhookPort {
     const fields = [payload.message, payload.context, payload.conversation];
     const attachmentsField = payload.attachments ?? (fields.includes("attachments") ? "_attachments" : "attachments");
     const recapField = [...fields, attachmentsField].includes("recap") ? "_recap" : "recap";
+    const { authorName, referencedMessage } = message;
+    const metadata = { authorId: message.authorId, authorName, referencedMessage };
     const body = JSON.stringify({
       [payload.message]: payload.messageFormat === "text"
         ? message.content
-        : { id: message.id, authorId: message.authorId, content: message.content, createdAt: message.createdAt },
+        : { id: message.id, ...metadata, content: message.content, createdAt: message.createdAt },
       [payload.context]: history,
       [payload.conversation]: {
         ...conversation,
+        ...(payload.messageFormat === "text" && (authorName || referencedMessage)
+          ? { messageMetadata: { id: message.id, ...metadata } } : {}),
         ...(replyToMessageId === undefined ? {} : { target: { ...conversation.target, replyToMessageId } }),
         ...(reminder ? { reminder } : {}),
       },

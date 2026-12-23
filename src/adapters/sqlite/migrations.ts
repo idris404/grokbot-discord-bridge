@@ -65,6 +65,7 @@ const migrations = [
       approved_at INTEGER NOT NULL
     ) STRICT;
   `,
+  `ALTER TABLE conversation_exchanges ADD COLUMN author_name TEXT;`,
 ];
 
 export function migrate(database: DatabaseSync): void {

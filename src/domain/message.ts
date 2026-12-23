@@ -11,11 +11,22 @@ export type ProactiveTarget =
 export interface ChatMessage {
   id: string;
   authorId: string;
+  authorName?: string;
   content: string;
   createdAt: number;
 }
 
+export interface ReferencedMessage {
+  id: string;
+  authorId: string;
+  authorName: string;
+  excerpt: string;
+  isBot: boolean;
+}
+
 export interface ConversationExchange {
+  authorId?: string;
+  authorName?: string;
   messageId: string;
   content: string;
   createdAt: number;
@@ -27,6 +38,8 @@ export interface InboundMessage extends ChatMessage {
   location: ChatLocation;
   roleIds: readonly string[];
   mentionsBot: boolean;
+  referenceId?: string;
+  referencedMessage?: ReferencedMessage;
   fromBot: boolean;
   attachments?: readonly InboundAttachment[];
 }

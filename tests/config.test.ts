@@ -201,3 +201,13 @@ describe("environment-only single-bot configuration", () => {
       .rejects.toThrow(`(${key})`);
   });
 });
+
+it("defaults to 600 ms between reply bubbles and bounds overrides", () => {
+  expect(parseBotsConfig(example).conversation.replyDelayMs).toBe(600);
+  for (const replyDelayMs of [0, 5000]) {
+    expect(parseBotsConfig({ ...example, conversation: { replyDelayMs } }).conversation.replyDelayMs).toBe(replyDelayMs);
+  }
+  for (const replyDelayMs of [-1, 0.5, 5001]) {
+    expect(() => parseBotsConfig({ ...example, conversation: { replyDelayMs } })).toThrow("(conversation)");
+  }
+});

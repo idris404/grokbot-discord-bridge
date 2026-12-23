@@ -368,3 +368,37 @@ it("locks out discord_approve_pairing over MCP after repeated failed guesses eve
     }
   });
 });
+
+it("validates entire reply lists over MCP and keeps them scoped to an authorized conversation", async () => {
+  const { app, chat, conversations } = setup();
+  const key = "dm-key";
+  await conversations.getOrCreate(key, async () => ({
+    key, conversationId: "session", botId: "bot", userId, target: { kind: "dm", channelId, userId },
+  }));
+  await serveLocally(app, async (url) => {
+    const client = new Client({ name: "test-client", version: "1.0.0" });
+    try {
+      await client.connect(new StreamableHTTPClientTransport(url, {
+        requestInit: { headers: { authorization: `Bearer ${token}` } },
+      }));
+      const call = (args: Record<string, unknown>) => client.callTool({
+        name: "discord_reply", arguments: { channelId, conversationKey: key, content: ["a", "b"], ...args },
+      });
+      for (const content of [[], ["ok", " "], ["ok", 1], ["ok", "x".repeat(2001)], Array(6).fill("a")]) {
+        expect((await call({ content })).isError).toBe(true);
+      }
+      for (const args of [
+        { channelId: blockedId }, { channelId: blockedId, conversationKey: undefined, messageId },
+        { conversationKey: "unknown", messageId }, { conversationKey: undefined },
+      ]) expect((await call(args)).isError).toBe(true);
+      expect(chat.calls.some(({ action }) => action === "send")).toBe(false);
+      expect((await call({ replyToMessageId: messageId, messageId: blockedId })).isError).toBeUndefined();
+      expect((await call({ content: ["c"] })).isError).toBeUndefined();
+      expect(chat.calls.filter(({ action }) => action === "send").map(({ value }) => value)).toEqual([
+        { content: "a", replyToMessageId: messageId }, { content: "b" }, { content: "c" },
+      ]);
+    } finally {
+      await client.close();
+    }
+  });
+});

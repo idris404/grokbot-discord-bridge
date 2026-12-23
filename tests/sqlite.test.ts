@@ -1,7 +1,7 @@
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import Database from "better-sqlite3";
+import { DatabaseSync } from "node:sqlite";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { migrate } from "../src/adapters/sqlite/migrations.js";
 import { SqliteRepository } from "../src/adapters/sqlite/sqlite-repository.js";
@@ -24,7 +24,7 @@ const reminder: Reminder = {
 };
 const connections = new Set<SqliteRepository>();
 
-function setup(database = new Database(":memory:")) {
+function setup(database = new DatabaseSync(":memory:")) {
   const repository = new SqliteRepository(database);
   connections.add(repository);
   return repository;
@@ -130,12 +130,12 @@ describe("SQLite reminders and migrations", () => {
   });
 
   it("upgrades the conversation-only schema without dropping mappings and can rerun migrations", async () => {
-    const database = new Database(":memory:");
+    const database = new DatabaseSync(":memory:");
     const original = setup(database);
     original.save(conversation);
     database.exec("DROP TABLE reminders; PRAGMA user_version = 1;");
     migrate(database);
-    expect(database.pragma("user_version", { simple: true })).toBe(2);
+    expect(database.prepare("PRAGMA user_version").get()?.user_version).toBe(2);
     expect(await original.find(conversation.key)).toEqual(conversation);
     original.saveReminder(reminder);
     migrate(database);
@@ -143,11 +143,11 @@ describe("SQLite reminders and migrations", () => {
   });
 
   it("rolls back a failed migration without leaving a partial schema or bumped version", () => {
-    const database = new Database(":memory:");
+    const database = new DatabaseSync(":memory:");
     try {
       database.exec("CREATE TABLE reminders (id TEXT PRIMARY KEY)");
       expect(() => migrate(database)).toThrow(/already exists/);
-      expect(database.pragma("user_version", { simple: true })).toBe(0);
+      expect(database.prepare("PRAGMA user_version").get()?.user_version).toBe(0);
       expect(database.prepare("SELECT name FROM sqlite_master WHERE name = 'conversations'").get()).toBeUndefined();
     } finally {
       database.close();
@@ -155,10 +155,10 @@ describe("SQLite reminders and migrations", () => {
   });
 
   it("rejects databases created with a newer schema", () => {
-    const database = new Database(":memory:");
-    database.pragma("user_version = 999");
+    const database = new DatabaseSync(":memory:");
+    database.exec("PRAGMA user_version = 999");
     expect(() => new SqliteRepository(database)).toThrow("Unsupported bridge database schema version");
-    expect(database.open).toBe(false);
+    expect(database.isOpen).toBe(false);
   });
 
   it("reopens a file-backed database with conversation and reminder data intact", async () => {

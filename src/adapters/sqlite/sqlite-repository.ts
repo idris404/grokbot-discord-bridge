@@ -1,11 +1,12 @@
 import { closeSync, mkdirSync, openSync } from "node:fs";
 import { dirname } from "node:path";
-import Database from "better-sqlite3";
+import { DatabaseSync, type SQLOutputValue } from "node:sqlite";
 import type { ConversationRepositoryPort } from "../../application/index.js";
 import type { Conversation, Reminder } from "../../domain/index.js";
 import { migrate } from "./migrations.js";
+import { immediateTransaction } from "./transaction.js";
 
-interface ConversationColumns {
+interface ConversationColumns extends Record<string, SQLOutputValue> {
   key: string;
   conversationId: string;
   botId: string;
@@ -42,10 +43,10 @@ export class SqliteRepository implements ConversationRepositoryPort {
       mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
       closeSync(openSync(path, "a", 0o600));
     }
-    return new SqliteRepository(new Database(path));
+    return new SqliteRepository(new DatabaseSync(path));
   }
 
-  constructor(private readonly database: Database.Database) {
+  constructor(private readonly database: DatabaseSync) {
     try {
       migrate(database);
     } catch (error) {
@@ -59,15 +60,15 @@ export class SqliteRepository implements ConversationRepositoryPort {
   }
 
   private read(key: string): Conversation | undefined {
-    return toConversation(this.database.prepare<[string], ConversationRow>(
+    return toConversation(this.database.prepare(
       `SELECT ${columns} FROM conversations WHERE conversation_key = ?`,
-    ).get(key));
+    ).get(key) as ConversationRow | undefined);
   }
 
   private readByTarget(channelId: string, userId: string, botId: string): Conversation | undefined {
-    return toConversation(this.database.prepare<[string, string, string], ConversationRow>(
+    return toConversation(this.database.prepare(
       `SELECT ${columns} FROM conversations WHERE channel_id = ? AND user_id = ? AND bot_id = ?`,
-    ).get(channelId, userId, botId));
+    ).get(channelId, userId, botId) as ConversationRow | undefined);
   }
 
   async find(key: string): Promise<Conversation | undefined> {
@@ -75,12 +76,12 @@ export class SqliteRepository implements ConversationRepositoryPort {
   }
 
   async findThreadConversation(channelId: string, userId: string): Promise<Conversation | undefined> {
-    const matches = this.database.prepare<[string, string], ConversationRow>(`
+    const matches = this.database.prepare(`
       SELECT ${columns} FROM conversations
       WHERE channel_id = ? AND user_id = ? AND kind = 'guild' AND parent_channel_id IS NOT NULL
       LIMIT 2
     `).all(channelId, userId);
-    return matches.length === 1 ? toConversation(matches[0]) : undefined;
+    return matches.length === 1 ? toConversation(matches[0] as ConversationRow) : undefined;
   }
 
   async findByTarget(channelId: string, userId: string, botId: string): Promise<Conversation | undefined> {
@@ -99,12 +100,12 @@ export class SqliteRepository implements ConversationRepositoryPort {
 
     const pending = Promise.resolve().then(create).then((conversation) => {
       if (conversation.key !== key) throw new Error("Conversation was created with an unexpected key");
-      return this.database.transaction(() => {
+      return immediateTransaction(this.database, () => {
         const stored = this.read(key) ?? this.readByTarget(conversation.target.channelId, conversation.userId, conversation.botId);
         if (stored) return stored;
         this.save(conversation);
         return conversation;
-      }).immediate();
+      });
     }).finally(() => this.pending.delete(key));
 
     this.pending.set(key, pending);
@@ -134,18 +135,19 @@ export class SqliteRepository implements ConversationRepositoryPort {
   saveReminder(reminder: Reminder): void {
     this.database.prepare(`
       INSERT INTO reminders (id, routine_id, user_id, conversation_key, due_at, content)
-      VALUES (@id, @routineId, @userId, @conversationKey, @dueAt, @content)
+      VALUES (?, ?, ?, ?, ?, ?)
       ON CONFLICT (id) DO UPDATE SET
         routine_id = excluded.routine_id, user_id = excluded.user_id, conversation_key = excluded.conversation_key,
         due_at = excluded.due_at, content = excluded.content
-    `).run(reminder);
+    `).run(reminder.id, reminder.routineId, reminder.userId, reminder.conversationKey, reminder.dueAt, reminder.content);
   }
 
   listReminders(conversationKey: string): Reminder[] {
-    return this.database.prepare<[string], Reminder>(`
+    const rows = this.database.prepare(`
       SELECT id, routine_id AS routineId, user_id AS userId, conversation_key AS conversationKey, due_at AS dueAt, content
       FROM reminders WHERE conversation_key = ? ORDER BY due_at, id
-    `).all(conversationKey);
+    `).all(conversationKey) as (Reminder & Record<string, SQLOutputValue>)[];
+    return rows.map((row) => ({ ...row }));
   }
 
   deleteReminder(id: string): boolean {

@@ -1,5 +1,5 @@
 import type { ChatPlatformPort, ResolvedReference } from "../../src/application/index.js";
-import type { ChatLocation, ChatMessage, InboundMessage, OutboundFile } from "../../src/domain/index.js";
+import type { AttachmentContent, ChatLocation, ChatMessage, InboundMessage, OutboundFile } from "../../src/domain/index.js";
 
 export class FakeChatPlatform implements ChatPlatformPort {
   readonly calls: { action: string; channelId: string; value?: unknown }[] = [];
@@ -31,6 +31,13 @@ export class FakeChatPlatform implements ChatPlatformPort {
   }
 
   readonly references = new Map<string, ResolvedReference>();
+
+  attachment: AttachmentContent = { type: "text", text: "example" };
+
+  async fetchAttachment(location: ChatLocation, messageId: string, attachmentId: string) {
+    this.calls.push({ action: "fetch-attachment", channelId: location.channelId, value: { messageId, attachmentId } });
+    return this.attachment;
+  }
 
   async fetchReference(location: ChatLocation, id: string) {
     this.calls.push({ action: "reference", channelId: location.channelId, value: id });

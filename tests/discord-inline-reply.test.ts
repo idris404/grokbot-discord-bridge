@@ -82,7 +82,7 @@ it("does not retry a later chunk without a reference", async () => {
 
 it("uses nickname, global name and username in descending priority for history and references", async () => {
   const messages = ["Nick", "Global", "User"].map((_, index) => ({
-    id: String(index), member: index === 0 ? { nickname: "Nick" } : null,
+    id: String(index), attachments: [], member: index === 0 ? { nickname: "Nick" } : null,
     author: { id: "author", username: "User", globalName: index < 2 ? "Global" : null, bot: true },
     content: "🌊".repeat(201), createdTimestamp: index,
   }));

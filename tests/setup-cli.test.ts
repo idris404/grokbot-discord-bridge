@@ -9,7 +9,7 @@ import { channelPermissions } from "../src/adapters/discord/setup-api.js";
 import { InMemoryConversationRepository } from "../src/adapters/in-memory/conversation-repository.js";
 import { createMcpApp } from "../src/adapters/mcp/http-server.js";
 import {
-  AddReactionUseCase, AuthorizeOutboundTarget, FetchHistoryUseCase,
+  AddReactionUseCase, AuthorizeOutboundTarget, FetchAttachmentUseCase, FetchHistoryUseCase,
   SendFileUseCase, SendProactiveMessageUseCase, SendReplyUseCase, TriggerTypingUseCase,
 } from "../src/application/index.js";
 import { probeStdio } from "../src/main/cli/doctor-stdio.js";
@@ -231,7 +231,7 @@ describe("non-interactive init", () => {
     expect(result.routinePrompt).toContain("recap when present");
     for (const instruction of [
       "Discord routine prompt v3", "Only act when addressed", "message.authorName",
-      "message.referencedMessage", "via discord_reply", "conversation.target.replyToMessageId",
+      "message.referencedMessage", "discord_fetch_attachment", "via discord_reply", "conversation.target.replyToMessageId",
       "1–3 short bubbles", "single content array", "discord_react", "discord_send", "reminder.dueAt",
     ]) expect(result.routinePrompt).toContain(instruction);
     for (const file of ["README.md", "GROKBOT-INSTALL.md"]) {
@@ -442,6 +442,7 @@ describe("doctor", () => {
       reply: new SendReplyUseCase(chat, authorize),
       send: new SendProactiveMessageUseCase(chat, authorize),
       sendFile: new SendFileUseCase(chat, authorize),
+      fetchAttachment: new FetchAttachmentUseCase(chat, authorize),
       history: new FetchHistoryUseCase(chat, authorize),
       typing: new TriggerTypingUseCase(chat, authorize),
       react: new AddReactionUseCase(chat, authorize),

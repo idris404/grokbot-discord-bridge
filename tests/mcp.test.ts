@@ -2,13 +2,13 @@ import { once } from "node:events";
 import { serve } from "@hono/node-server";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { parseMcpEnv } from "../src/adapters/config/mcp-config.js";
 import { InMemoryConversationRepository } from "../src/adapters/in-memory/conversation-repository.js";
 import { createMcpApp } from "../src/adapters/mcp/http-server.js";
 import {
   AddReactionUseCase, ApproveDmPairingUseCase, AuthorizeOutboundTarget, dmPairingApprovalLockedMessage,
-  FetchHistoryUseCase, SendFileUseCase, SendProactiveMessageUseCase, SendReplyUseCase, TriggerTypingUseCase,
+  FetchAttachmentUseCase, FetchHistoryUseCase, SendFileUseCase, SendProactiveMessageUseCase, SendReplyUseCase, TriggerTypingUseCase,
 } from "../src/application/index.js";
 import { dmPairingApprovalMaxFailures, maxOutboundFileBytes } from "../src/domain/index.js";
 import { FakeChatPlatform } from "./fakes/chat-platform.js";
@@ -32,6 +32,7 @@ function setup(allowedIps?: readonly string[]) {
     reply: new SendReplyUseCase(chat, access),
     send: new SendProactiveMessageUseCase(chat, access),
     sendFile: new SendFileUseCase(chat, access),
+    fetchAttachment: new FetchAttachmentUseCase(chat, access),
     history: new FetchHistoryUseCase(chat, access),
     typing: new TriggerTypingUseCase(chat, access),
     react: new AddReactionUseCase(chat, access),
@@ -122,7 +123,7 @@ it("executes all Discord tools over MCP Streamable HTTP against fake ports", asy
       await client.connect(transport);
       const catalog = await client.listTools();
       expect(catalog.tools.map(({ name }) => name).sort()).toEqual([
-        "discord_approve_pairing", "discord_history", "discord_react", "discord_reply",
+        "discord_approve_pairing", "discord_fetch_attachment", "discord_history", "discord_react", "discord_reply",
         "discord_send", "discord_send_file", "discord_typing",
       ]);
       for (const [name, args] of [
@@ -397,6 +398,42 @@ it("validates entire reply lists over MCP and keeps them scoped to an authorized
       expect(chat.calls.filter(({ action }) => action === "send").map(({ value }) => value)).toEqual([
         { content: "a", replyToMessageId: messageId }, { content: "b" }, { content: "c" },
       ]);
+    } finally {
+      await client.close();
+    }
+  });
+});
+
+it("returns native MCP attachment content only after authorization and hides fetch failures", async () => {
+  const { app, chat, conversations } = setup();
+  const attachmentId = "100000000000000005";
+  const guildChannel = "100000000000000006";
+  chat.locations.set(guildChannel, { kind: "guild", channelId: guildChannel, guildId: "guild" });
+  await conversations.getOrCreate("wrong", async () => ({
+    key: "wrong", conversationId: "session", botId: "bot", userId: "blocked",
+    target: { kind: "dm", channelId: blockedId, userId: "blocked" },
+  }));
+  const read = vi.spyOn(chat, "fetchAttachment");
+  await serveLocally(app, async (url) => {
+    const client = new Client({ name: "test-client", version: "1.0.0" });
+    try {
+      await client.connect(new StreamableHTTPClientTransport(url, {
+        requestInit: { headers: { authorization: `Bearer ${token}` } },
+      }));
+      const call = (extra = {}) => client.callTool({
+        name: "discord_fetch_attachment", arguments: { channelId, messageId, attachmentId, ...extra },
+      });
+      for (const args of [
+        { channelId: blockedId }, { channelId: guildChannel }, { conversationKey: "unknown" },
+        { conversationKey: "wrong" }, { attachmentId: "https://example.invalid" },
+      ]) expect((await call(args)).isError).toBe(true);
+      expect(read).not.toHaveBeenCalled();
+      expect((await call()).content).toEqual([{ type: "text", text: "example" }]);
+      expect(read).toHaveBeenCalledWith(chat.locations.get(channelId), messageId, attachmentId);
+      chat.attachment = { type: "image", mimeType: "image/png", bytes: new Uint8Array([1, 2, 3]) };
+      expect((await call()).content).toEqual([{ type: "image", mimeType: "image/png", data: "AQID" }]);
+      read.mockRejectedValueOnce(new Error("synthetic signed URL"));
+      expect(await call()).toMatchObject({ isError: true, content: [{ type: "text", text: "Discord operation failed" }] });
     } finally {
       await client.close();
     }

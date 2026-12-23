@@ -46,9 +46,17 @@ it("extracts safe metadata from partial DM events and sends multipart files to a
     } as unknown as DMChannel;
     const createDm = vi.spyOn(client.users, "createDM").mockResolvedValue(channel);
     vi.spyOn(client.channels, "fetch").mockResolvedValue(channel);
+    Object.defineProperty(client, "user", { value: { id: "self" }, configurable: true });
+    const author = { id: "self", bot: true, username: "Bridge" };
+    const previous = { author, webhookId: null, id: "previous", createdTimestamp: 0, content: "Hi" };
+    const fetch = vi.fn().mockResolvedValueOnce(previous).mockResolvedValueOnce({ ...previous, webhookId: "webhook" });
+    Object.assign(channel, { messages: { fetch } });
     const location = await discord.openDm(userId);
     expect(createDm).toHaveBeenCalledWith(userId);
     if (!location) throw new Error("Missing DM location");
+    expect((await discord.fetchReference(location, "previous"))?.fromSelf).toBe(true);
+    expect((await discord.fetchReference(location, "previous"))?.fromSelf).toBe(false);
+    Object.defineProperty(client, "user", { value: null });
     await discord.sendFile(location, { filename: "note.txt", bytes: new Uint8Array([0, 255]) }, "caption");
     const [options] = send.mock.calls[0] as [{ content: string; files: AttachmentBuilder[] }];
     expect(options.content).toBe("caption");

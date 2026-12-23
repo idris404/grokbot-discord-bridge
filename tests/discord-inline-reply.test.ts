@@ -92,7 +92,8 @@ it("uses nickname, global name and username in descending priority for history a
   } as unknown as TextChannel);
   expect((await discord.fetchHistory(location, 3)).map((item) => item.authorName)).toEqual(["Nick", "Global", "User"]);
   expect(await discord.fetchReference(location, "0")).toEqual({
-    id: "0", authorId: "author", authorName: "Nick", excerpt: "🌊".repeat(200), isBot: true,
+    fromSelf: false, createdAt: 0,
+    message: { id: "0", authorId: "author", authorName: "Nick", excerpt: "🌊".repeat(200), isBot: true },
   });
   expect(await discord.fetchReference(location, "deleted")).toBeUndefined();
 });

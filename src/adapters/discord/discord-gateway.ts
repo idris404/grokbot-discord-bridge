@@ -2,7 +2,7 @@ import {
   AttachmentBuilder, ChannelType, Client, DiscordAPIError, Events, GatewayIntentBits, MessageFlags, MessageType, Partials,
   RESTJSONErrorCodes, type Channel, type Message,
 } from "discord.js";
-import type { ChatPlatformPort } from "../../application/index.js";
+import { MessageOwnershipError, type ChatPlatformPort } from "../../application/index.js";
 import {
   chunkMessage, selectInboundAttachments, type ChatLocation, type ChatMessage, type InboundMessage, type OutboundFile,
 } from "../../domain/index.js";
@@ -162,6 +162,27 @@ export class DiscordGateway implements ChatPlatformPort {
     const channel = await this.getChannel(location);
     const message = await channel.messages.fetch(messageId);
     await message.react(emoji);
+  }
+
+  private async ownMessage(location: ChatLocation, messageId: string) {
+    const channel = await this.getChannel(location);
+    const message = await channel.messages.fetch({ message: messageId, force: true, cache: false }).catch(() => null);
+    const self = this.client.user?.id;
+    if (!self || !message || message.channelId !== location.channelId || message.id !== messageId ||
+      message.author.id !== self || message.webhookId !== null || message.system) {
+      throw new MessageOwnershipError();
+    }
+    return message;
+  }
+
+  async editOwnMessage(location: ChatLocation, messageId: string, content: string): Promise<void> {
+    const message = await this.ownMessage(location, messageId);
+    await message.edit({ content, allowedMentions: { parse: [], repliedUser: false } });
+  }
+
+  async deleteOwnMessage(location: ChatLocation, messageId: string): Promise<void> {
+    const message = await this.ownMessage(location, messageId);
+    await message.delete();
   }
 
   async fetchAttachment(location: ChatLocation, messageId: string, attachmentId: string) {

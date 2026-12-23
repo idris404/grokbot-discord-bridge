@@ -6,7 +6,15 @@ export interface ResolvedReference {
   createdAt: number;
 }
 
+export class MessageOwnershipError extends Error {
+  constructor() {
+    super("Only accessible messages authored by this Discord bot can be edited or deleted");
+  }
+}
+
 export interface ChatPlatformPort {
+  editOwnMessage(location: ChatLocation, messageId: string, content: string): Promise<void>;
+  deleteOwnMessage(location: ChatLocation, messageId: string): Promise<void>;
   openDm(userId: string): Promise<ChatLocation | undefined>;
   sendFile(location: ChatLocation, file: OutboundFile, content?: string): Promise<void>;
   resolveLocation(channelId: string): Promise<ChatLocation | undefined>;

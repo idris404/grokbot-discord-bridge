@@ -1,5 +1,5 @@
 import {
-  discordMessageLimit, isAllowed, isDmUserAllowed, prepareOutboundFile,
+  chunkMessage, defaultReplyDelayMs, discordMessageLimit, maxReplyMessages, isAllowed, isDmUserAllowed, prepareOutboundFile,
   type Allowlist, type ChatLocation, type OutboundFile, type ProactiveTarget,
 } from "../domain/index.js";
 import type { ChatPlatformPort, ClockPort, ConversationExchangeRepositoryPort, ConversationRepositoryPort } from "./ports.js";
@@ -74,18 +74,31 @@ export class SendReplyUseCase {
     private readonly authorize: AuthorizeOutboundTarget,
     private readonly exchanges?: { repository: ConversationExchangeRepositoryPort; clock: ClockPort },
     private readonly feedback?: ConversationFeedback,
+    private readonly replyDelayMs = defaultReplyDelayMs,
   ) {}
 
-  async execute(input: OutboundTarget & { content: string; messageId?: string }): Promise<void> {
-    if (!input.content.trim() || (!input.messageId && input.conversationKey === undefined)) {
+  async execute(input: OutboundTarget & { content: string | readonly string[]; messageId?: string }): Promise<void> {
+    const { content } = input;
+    const single = typeof content === "string";
+    const messages = single ? [content] : [...content];
+    if (!messages.length || messages.length > maxReplyMessages || messages.some((text) => !text.trim()) ||
+      (!input.messageId && input.conversationKey === undefined)) {
       throw new Error("A reply requires content and a message or conversation reference");
     }
-    const location = await this.authorize.execute(input);
-    await this.chat.sendMessage(location, input.content, input.messageId);
+    if (!single && messages.some((text) => text.length > discordMessageLimit || chunkMessage(text).length !== 1)) {
+      throw new RangeError("Each list item must fit in one Discord message");
+    }
+
+    for (const [index, text] of messages.entries()) {
+      if (index && this.replyDelayMs) await new Promise<void>((resolve) => setTimeout(resolve, this.replyDelayMs));
+      // Roles and DM access can change between sends.
+      const location = await this.authorize.execute(input);
+      await this.chat.sendMessage(location, text, index === 0 ? input.messageId : undefined);
+    }
     this.feedback?.delivered(input);
     if (input.messageId && this.exchanges) {
       this.exchanges.repository.markExchangeReplied(
-        location.channelId, input.messageId, this.exchanges.clock.now(), input.conversationKey,
+        input.channelId, input.messageId, this.exchanges.clock.now(), input.conversationKey,
       );
     }
   }

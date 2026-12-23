@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { InMemoryConversationRepository } from "../src/adapters/in-memory/conversation-repository.js";
 import {
   AddReactionUseCase, AuthorizeOutboundTarget, FetchHistoryUseCase, OutboundAccessDeniedError,
@@ -128,6 +128,71 @@ describe("proactive DM delivery and file uploads", () => {
     await expect(send.execute({
       userId: "user", file: { filename: "sample.bin", bytes: new Uint8Array([1]) }, content: "x".repeat(2_001),
     })).rejects.toThrow(RangeError);
+    expect(chat.calls).toEqual([]);
+  });
+});
+
+describe("multi-message replies", () => {
+  it.each([undefined, 25])("delays only between bubbles and records completion once (delay %s)", async (delay) => {
+    vi.useFakeTimers();
+    try {
+      const { chat, authorize } = setup();
+      const markExchangeReplied = vi.fn();
+      const reply = new SendReplyUseCase(chat, authorize, {
+        repository: { markExchangeReplied, recordExchange: () => [] }, clock: { now: Date.now },
+      }, undefined, delay);
+      const content = ["one", "two", "three", "four", "five"];
+      const delivery = reply.execute({ channelId: "dm", messageId: "origin", content });
+      const sent = () => chat.calls.filter(({ action }) => action === "send");
+      await vi.advanceTimersByTimeAsync((delay ?? 600) * 4 - 1);
+      expect(sent()).toHaveLength(4);
+      expect(markExchangeReplied).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(1);
+      await delivery;
+      expect(sent().map(({ value }) => value)).toEqual(content.map((text, i) => ({
+        content: text, replyToMessageId: i === 0 ? "origin" : undefined,
+      })));
+      expect(markExchangeReplied).toHaveBeenCalledTimes(1);
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("denies mismatched conversations and channels and rechecks roles for later messages", async () => {
+    const { chat, authorize, conversations } = setup();
+    const target = { kind: "guild", channelId: "channel", guildId: "guild" } as const;
+    await conversations.getOrCreate("key", async () => ({
+      key: "key", conversationId: "session", botId: "bot", userId: "user", target,
+    }));
+    const reply = new SendReplyUseCase(chat, authorize, undefined, undefined, 0);
+    const input = { channelId: "channel", messageId: "origin", content: ["first", "second"] };
+    for (const request of [input, { ...input, channelId: "other" }, { ...input, channelId: "dm", conversationKey: "key" }]) {
+      await expect(reply.execute(request)).rejects.toBeInstanceOf(OutboundAccessDeniedError);
+    }
+    expect(chat.calls.some(({ action }) => action === "send")).toBe(false);
+    vi.spyOn(chat, "getMemberRoleIds").mockResolvedValueOnce(["member"]).mockResolvedValueOnce([]);
+    await expect(reply.execute({ ...input, conversationKey: "key" })).rejects.toBeInstanceOf(OutboundAccessDeniedError);
+    expect(chat.calls.filter(({ action }) => action === "send")).toEqual([
+      { action: "send", channelId: "channel", value: { content: "first", replyToMessageId: "origin" } },
+    ]);
+  });
+
+  it("stops after partial delivery without recording completion or replaying earlier messages", async () => {
+    const { chat, authorize } = setup();
+    const repository = { markExchangeReplied: vi.fn(), recordExchange: () => [] };
+    const reply = new SendReplyUseCase(chat, authorize, { repository, clock: { now: Date.now } }, undefined, 0);
+    const send = vi.spyOn(chat, "sendMessage").mockResolvedValueOnce().mockRejectedValueOnce(new Error("offline"));
+    await expect(reply.execute({ channelId: "dm", messageId: "m", content: ["a", "b", "c"] })).rejects.toThrow("offline");
+    expect(send).toHaveBeenCalledTimes(2);
+    expect(repository.markExchangeReplied).not.toHaveBeenCalled();
+  });
+
+  it("rejects a list item that would split into multiple chunks before sending any messages", async () => {
+    const { chat, authorize } = setup();
+    const content = ["first", "```\n" + "x".repeat(1996)];
+    await expect(new SendReplyUseCase(chat, authorize).execute({ channelId: "dm", messageId: "m", content }))
+      .rejects.toThrow("one Discord message");
     expect(chat.calls).toEqual([]);
   });
 });

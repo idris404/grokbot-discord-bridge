@@ -1,5 +1,7 @@
 import { ChannelManager, ChannelType, DiscordAPIError, type TextChannel } from "discord.js";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { AuthorizeOutboundTarget, SendReplyUseCase } from "../src/application/index.js";
+import { InMemoryConversationRepository } from "../src/adapters/in-memory/conversation-repository.js";
 import { DiscordGateway } from "../src/adapters/discord/discord-gateway.js";
 
 const channelId = "100000000000000001";
@@ -96,4 +98,16 @@ it("uses nickname, global name and username in descending priority for history a
     message: { id: "0", authorId: "author", authorName: "Nick", excerpt: "🌊".repeat(200), isBot: true },
   });
   expect(await discord.fetchReference(location, "deleted")).toBeUndefined();
+});
+
+it("falls back once for a deleted origin and leaves subsequent bubbles unreferenced", async () => {
+  send.mockRejectedValueOnce(discordError(10008, 404));
+  const authorize = new AuthorizeOutboundTarget(discord, new InMemoryConversationRepository(), {
+    dmUserIds: [], guilds: { [guildId]: { channelIds: [channelId] } },
+  });
+  const delivery = new SendReplyUseCase(discord, authorize, undefined, undefined, 0);
+  await delivery.execute({ channelId, messageId, content: ["one", "two"] });
+  expect(send.mock.calls).toEqual([
+    [{ content: "one", reply }], [{ content: "one" }], [{ content: "two", reply: undefined }],
+  ]);
 });

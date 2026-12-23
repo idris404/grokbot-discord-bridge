@@ -1,6 +1,7 @@
 import { readFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { z } from "zod";
+import { defaultReplyDelayMs } from "../../domain/index.js";
 import { ConfigurationError } from "./configuration-error.js";
 
 type Environment = Readonly<Record<string, string | undefined>>;
@@ -60,6 +61,7 @@ const botsSchema = z.strictObject({
     guilds: z.record(discordIdSchema, guildPolicy),
   }),
   conversation: z.strictObject({
+    replyDelayMs: z.number().int().min(0).max(5000).default(defaultReplyDelayMs),
     typingTimeoutSeconds: z.number().int().min(1).max(600).default(120),
     autoReactions: z.boolean().default(false),
     replyToBotTrigger: z.boolean().default(false),

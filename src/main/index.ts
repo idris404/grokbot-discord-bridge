@@ -60,6 +60,7 @@ export async function startBridge(env: Readonly<Record<string, string | undefine
   }, {
     reply: new SendReplyUseCase(
       chat, authorize, config.recapLimit > 0 ? { repository: conversations, clock } : undefined, feedback,
+      config.conversation.replyDelayMs,
     ),
     send: new SendProactiveMessageUseCase(chat, authorize),
     sendFile: new SendFileUseCase(chat, authorize),

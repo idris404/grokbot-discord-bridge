@@ -6,7 +6,7 @@ import {
   type FetchHistoryUseCase, type SendFileUseCase, type SendProactiveMessageUseCase, type SendReplyUseCase,
   type TriggerTypingUseCase,
 } from "../../application/index.js";
-import { discordMessageLimit, maxOutboundFileBytes } from "../../domain/index.js";
+import { discordMessageLimit, maxOutboundFileBytes, maxReplyMessages } from "../../domain/index.js";
 import { discordIdSchema } from "../config/bridge-config.js";
 
 export interface DiscordToolUseCases {
@@ -66,9 +66,11 @@ async function call(action: () => Promise<unknown>): Promise<CallToolResult> {
 export function createDiscordToolServer(useCases: DiscordToolUseCases): McpServer {
   const server = new McpServer({ name: "grokbot-discord-bridge", version: "0.1.0" });
   server.registerTool("discord_reply", {
-    description: "Reply to a Discord message or a known conversation",
+    description: "Reply with text or 1–5 short messages in order. Only the first uses the reply reference.",
     inputSchema: {
-      ...target, content, messageId: discordIdSchema.optional(), replyToMessageId: discordIdSchema.optional(),
+      ...target,
+      content: z.union([content, z.array(content.max(discordMessageLimit)).min(1).max(maxReplyMessages)]),
+      messageId: discordIdSchema.optional(), replyToMessageId: discordIdSchema.optional(),
     },
   }, ({ replyToMessageId, messageId, ...input }) => call(() =>
     useCases.reply.execute({ ...input, messageId: replyToMessageId ?? messageId })));

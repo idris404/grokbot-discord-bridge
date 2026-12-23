@@ -162,8 +162,12 @@ export class DiscordGateway implements ChatPlatformPort {
       const channel = await this.getChannel(location);
       const message = await channel.messages.fetch({ message: id, force: true });
       return {
-        id: message.id, authorId: message.author.id, authorName: displayName(message),
-        excerpt: Array.from(message.content).slice(0, 200).join(""), isBot: message.author.bot,
+        fromSelf: message.author.id === this.client.user?.id && message.webhookId === null,
+        createdAt: message.createdTimestamp,
+        message: {
+          id: message.id, authorId: message.author.id, authorName: displayName(message),
+          excerpt: Array.from(message.content).slice(0, 200).join(""), isBot: message.author.bot,
+        },
       };
     } catch {
       // A deleted or inaccessible reference must not block the original trigger.

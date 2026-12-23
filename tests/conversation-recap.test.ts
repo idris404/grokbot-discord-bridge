@@ -57,7 +57,7 @@ describe("routine conversation recap", () => {
   it("retains the original display name across renames and safely omits missing references", async () => {
     const { inbound, chat, payload } = setup(2);
     const reference = { id: "prev", authorId: "other", authorName: "Other", excerpt: "Hi", isBot: false };
-    chat.references.set("prev", reference);
+    chat.references.set("prev", { message: reference, fromSelf: false, createdAt: 0 });
     await inbound.execute({ ...message("a", 1), authorName: "First", referenceId: "prev" });
     expect(payload().message).toMatchObject({ authorName: "First", referencedMessage: reference });
     await inbound.execute({ ...message("b", 2), authorName: "Second", referenceId: "deleted" });

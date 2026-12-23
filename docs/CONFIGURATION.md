@@ -45,6 +45,12 @@ Use [the example bots config](../bots.config.example.json) to set:
 - `historyLimit` for the number of prior guild messages to include (default 30, range 0–99) and `userCooldownMs` for the dispatch cooldown (default 3000).
 - `recapLimit` for the number of prior exchanges from the same conversation (default 10, range 0–99). Set it to `0` to stop collecting and sending recap. The environment-only equivalent is `RECAP_LIMIT`.
 
+#### Guild replies without a mention
+
+In JSON, set `conversation.replyToBotTrigger` to `true` to accept direct Discord replies to this bridge's own messages. It defaults to `false`. The original must still be readable in the same channel and younger than `conversation.replyWindowMinutes` (default 30, integer 1–1440). Optional `conversation.replyChannelIds` restricts this trigger to listed channel IDs, using the parent for threads. Omit it for all otherwise allowed channels or use `[]` for none. This filter never grants access or limits explicit mentions. Environment-only setups keep the defaults.
+
+Guild, channel and role checks still apply. DMs retain their allowlist and pairing requirements. Replies use normal routing, cooldowns and budgets. Busy channels can consume the 200 runs per routine and 300 total runs per rolling hour faster, including retries. Start with one channel.
+
 This `allowlist` example uses placeholder IDs and shows both guild-wide forms, a channel-specific entry, and an entry that denies every channel.
 
 ```json

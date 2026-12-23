@@ -1,8 +1,8 @@
 import { closeSync, mkdirSync, openSync } from "node:fs";
 import { dirname } from "node:path";
 import { DatabaseSync, type SQLOutputValue } from "node:sqlite";
-import type { ConversationRepositoryPort } from "../../application/index.js";
-import type { Conversation, Reminder } from "../../domain/index.js";
+import type { ConversationExchangeRepositoryPort, ConversationRepositoryPort } from "../../application/index.js";
+import type { ChatMessage, Conversation, ConversationExchange, Reminder } from "../../domain/index.js";
 import { migrate } from "./migrations.js";
 import { immediateTransaction } from "./transaction.js";
 
@@ -35,7 +35,7 @@ function toConversation(row: ConversationRow | undefined): Conversation | undefi
   return { key, conversationId, botId, userId, target, ...(historySince === null ? {} : { historySince }) };
 }
 
-export class SqliteRepository implements ConversationRepositoryPort {
+export class SqliteRepository implements ConversationRepositoryPort, ConversationExchangeRepositoryPort {
   private readonly pending = new Map<string, Promise<Conversation>>();
 
   static open(path: string): SqliteRepository {
@@ -89,9 +89,13 @@ export class SqliteRepository implements ConversationRepositoryPort {
   }
 
   async rotate(key: string, conversationId: string, at: number): Promise<boolean> {
-    return this.database.prepare(`
-      UPDATE conversations SET conversation_id = ?, history_since = ? WHERE conversation_key = ?
-    `).run(conversationId, at, key).changes === 1;
+    return immediateTransaction(this.database, () => {
+      const rotated = this.database.prepare(`
+        UPDATE conversations SET conversation_id = ?, history_since = ? WHERE conversation_key = ?
+      `).run(conversationId, at, key).changes === 1;
+      this.database.prepare("DELETE FROM conversation_exchanges WHERE conversation_key = ?").run(key);
+      return rotated;
+    });
   }
 
   async getOrCreate(key: string, create: () => Promise<Conversation>): Promise<Conversation> {
@@ -130,6 +134,48 @@ export class SqliteRepository implements ConversationRepositoryPort {
 
   delete(key: string): boolean {
     return this.database.prepare("DELETE FROM conversations WHERE conversation_key = ?").run(key).changes === 1;
+  }
+
+  recordExchange(conversation: Conversation, message: ChatMessage, limit: number): ConversationExchange[] {
+    if (limit === 0) return [];
+    return immediateTransaction(this.database, () => {
+      const { key, conversationId } = conversation;
+      if (this.read(key)?.conversationId !== conversationId) return [];
+
+      const rows = this.database.prepare(`
+        SELECT message_id AS messageId, content, created_at AS createdAt, replied_at AS repliedAt
+        FROM conversation_exchanges
+        WHERE conversation_key = ? AND (created_at, message_id) < (?, ?) AND message_id <> ?
+        ORDER BY created_at DESC, message_id DESC LIMIT ?
+      `).all(key, message.createdAt, message.id, message.id, limit) as (
+        Omit<ConversationExchange, "replied" | "repliedAt"> & { repliedAt: number | null }
+      )[];
+      this.database.prepare(`
+        INSERT INTO conversation_exchanges (conversation_key, message_id, content, created_at)
+        VALUES (?, ?, ?, ?) ON CONFLICT (conversation_key, message_id) DO NOTHING
+      `).run(key, message.id, message.content, message.createdAt);
+      this.database.prepare(`
+        DELETE FROM conversation_exchanges WHERE conversation_key = ? AND message_id IN (
+          SELECT message_id FROM conversation_exchanges WHERE conversation_key = ?
+          ORDER BY created_at DESC, message_id DESC LIMIT -1 OFFSET ?
+        )
+      `).run(key, key, limit);
+
+      return rows.reverse().map(({ repliedAt, ...row }) => ({
+        ...row,
+        replied: repliedAt !== null,
+        ...(repliedAt === null ? {} : { repliedAt }),
+      }));
+    });
+  }
+
+  markExchangeReplied(channelId: string, messageId: string, at: number, conversationKey?: string): void {
+    this.database.prepare(`
+      UPDATE conversation_exchanges SET replied_at = ?
+      WHERE message_id = ? AND replied_at IS NULL AND conversation_key IN (
+        SELECT conversation_key FROM conversations WHERE channel_id = ? AND (? IS NULL OR conversation_key = ?)
+      )
+    `).run(at, messageId, channelId, conversationKey ?? null, conversationKey ?? null);
   }
 
   saveReminder(reminder: Reminder): void {

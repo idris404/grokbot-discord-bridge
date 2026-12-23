@@ -1,7 +1,7 @@
 import {
   resolveBotRoute, type BotRouting, type InboundMessage, type RateLimitDecision, type SlidingWindowRateLimit,
 } from "../domain/index.js";
-import type { AgentDispatchRequest, AgentGatewayPort, ClockPort, RoutineBudgetPort } from "./ports.js";
+import type { AgentDispatchRequest, AgentGatewayPort, ClockPort, ConversationExchangeRepositoryPort, RoutineBudgetPort } from "./ports.js";
 
 export class MultiBotRoutingUseCase {
   private readonly botIds: ReadonlySet<string>;
@@ -30,6 +30,7 @@ export class DispatchRoutineUseCase implements AgentGatewayPort, RoutineBudgetPo
     private readonly clock: ClockPort,
     private readonly limiter: SlidingWindowRateLimit,
     private readonly routineIdsByBot: ReadonlyMap<string, string>,
+    private readonly recap?: { repository: ConversationExchangeRepositoryPort; limit: number },
   ) {}
 
   routineIdFor(botId: string): string | undefined {
@@ -52,8 +53,12 @@ export class DispatchRoutineUseCase implements AgentGatewayPort, RoutineBudgetPo
       const decision = this.limiter.tryRun(routineId, conversation.userId, this.clock.now());
       if (decision !== "accepted") throw new RoutineRateLimitError(decision);
 
+      const recap = this.recap && this.recap.limit > 0
+        ? this.recap.repository.recordExchange(conversation, request.message, this.recap.limit)
+        : undefined;
       await this.webhook.dispatch({
         ...request,
+        ...(recap?.length ? { recap } : {}),
         beforeRetry: () => {
           const retryDecision = this.limiter.tryRetry(routineId, this.clock.now());
           if (retryDecision !== "accepted") throw new RoutineRateLimitError(retryDecision);

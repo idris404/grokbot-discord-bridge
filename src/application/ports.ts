@@ -1,4 +1,4 @@
-import type { ChatLocation, ChatMessage, Conversation, InboundMessage, OutboundFile, Reminder, RoutineBudget } from "../domain/index.js";
+import type { ChatLocation, ChatMessage, Conversation, ConversationExchange, InboundMessage, OutboundFile, Reminder, RoutineBudget } from "../domain/index.js";
 
 export interface ChatPlatformPort {
   openDm(userId: string): Promise<ChatLocation | undefined>;
@@ -17,6 +17,7 @@ export interface AgentDispatchRequest {
   message: InboundMessage;
   history: readonly ChatMessage[];
   receivedAt: number;
+  recap?: readonly ConversationExchange[];
   replyToMessageId?: string;
   reminder?: Reminder;
   beforeRetry?: () => void;
@@ -33,6 +34,11 @@ export interface ConversationRepositoryPort {
   saveReminder(reminder: Reminder): void;
   rotate(key: string, conversationId: string, at: number): Promise<boolean>;
   getOrCreate(key: string, create: () => Promise<Conversation>): Promise<Conversation>;
+}
+
+export interface ConversationExchangeRepositoryPort {
+  recordExchange(conversation: Conversation, message: ChatMessage, limit: number): readonly ConversationExchange[];
+  markExchangeReplied(channelId: string, messageId: string, at: number, conversationKey?: string): void;
 }
 
 export interface ClockPort {

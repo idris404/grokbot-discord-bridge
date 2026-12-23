@@ -14,7 +14,9 @@
     "start": "node --env-file-if-exists=.env dist/main/run.js",
     "register-commands": "node --env-file-if-exists=.env --import tsx src/main/register-commands.ts",
     "invite-url": "node --env-file-if-exists=.env --import tsx src/main/invite-url.ts",
-    "prepack": "npm run build"
+    "prepack": "npm run build",
+    "tunnel:ngrok": "bash scripts/tunnel-ngrok.sh",
+    "tunnel:tailscale": "bash scripts/tunnel-tailscale.sh"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",

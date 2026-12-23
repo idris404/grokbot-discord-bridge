@@ -31,7 +31,8 @@ jobs:
         run: |
           cp .env.example .env
           cp bots.config.example.json bots.config.json
-          docker compose --profile quick-tunnel --profile named-tunnel config --quiet
+          NGROK_DOMAIN=tunnel.example.invalid NGROK_AUTHTOKEN=synthetic-ngrok-token \
+            docker compose --profile quick-tunnel --profile named-tunnel --profile ngrok config --quiet
       - name: Build runtime image
         run: docker build --tag grokbot-discord-bridge:ci .
       - name: Load the bridge and open SQLite as the runtime user

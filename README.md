@@ -233,14 +233,11 @@ docker compose up --build -d bridge
 curl -fsS http://127.0.0.1:3030/healthz
 ```
 
-The listener starts after Discord is ready and command registration completes. Health returns `{"ok":true}` when the listener is available. For a temporary HTTPS URL, select the quick tunnel and read the emitted URL from the logs:
+The listener starts after Discord is ready and command registration completes. Health returns `{"ok":true}` when the listener is available.
 
-```sh
-docker compose --profile quick-tunnel up -d --build
-docker compose logs -f cloudflared-quick
-```
+Use **ngrok's free static dev domain** by default. Install ngrok, set `NGROK_AUTHTOKEN` and `NGROK_DOMAIN` in `.env`, then run `npm run tunnel:ngrok` in a second terminal. If you already use Tailscale, `npm run tunnel:tailscale` starts a public Funnel on your device's `ts.net` hostname. The [tunnel guide](docs/TUNNELS.md) covers both, the optional ngrok Compose profile, and Cloudflare named tunnels.
 
-With a bridge running directly on the host instead of Compose, use `cloudflared tunnel --url http://localhost:3030`. For a stable hostname, configure a remotely managed Cloudflare Tunnel with origin `http://bridge:3030`, set `CLOUDFLARED_TUNNEL_TOKEN`, and use `docker compose --profile named-tunnel up -d --build`. Use one tunnel profile at a time. Stop the quick-tunnel stack with `docker compose --profile quick-tunnel down` to retain the data volume. [Cloudflare Quick Tunnels](https://developers.cloudflare.com/tunnel/get-started/quick-tunnels/)
+Use a stable hostname for the Grok Bot connector. Cloudflare Quick Tunnels, anonymous Serveo tunnels, and free localhost.run tunnels are suited to short tests. A changed or expired hostname, throttling, or DNS returning NXDOMAIN can break the saved MCP connection. See the [provider details](docs/TUNNELS.md#temporary-tunnels).
 
 In a Grok Bot connector that supports custom request headers, select **Streamable HTTP**, set the URL to `https://<tunnel-host>/mcp`, and set `Authorization: Bearer <MCP_BEARER_TOKEN>`. The server uses stateless JSON-RPC POST. The connector must support that transport and custom authorization headers. Clients can also send the raw token as `Authorization: <MCP_BEARER_TOKEN>`.
 

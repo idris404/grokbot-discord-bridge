@@ -22,12 +22,17 @@ export async function startBridge(env: Readonly<Record<string, string | undefine
   const chat = new DiscordGateway();
   const clock = { now: Date.now };
   const botIds = Object.keys(config.bots);
+  const fallbacks = new Map<string, string>();
+  for (const [id, bot] of Object.entries(config.bots)) {
+    if (bot.fallbackBotId !== undefined) fallbacks.set(id, bot.fallbackBotId);
+  }
   const routing = new MultiBotRoutingUseCase(config.routing, botIds);
   const gateway = new DispatchRoutineUseCase(
     new RoutineWebhookGateway(config.bots, env, clock),
     clock,
     new SlidingWindowRateLimit(config.userCooldownMs),
     new Map(botIds.map((id) => [id, config.bots[id].routineId ?? id])),
+    { bots: fallbacks, log: (message) => console.info(message) },
   );
   const conversations = SqliteRepository.open(settings.SQLITE_PATH);
   const rotate = new RotateConversationUseCase(conversations, routing, config.allowlist, clock, randomUUID);
@@ -53,7 +58,7 @@ export async function startBridge(env: Readonly<Record<string, string | undefine
       () => console.error("Discord Gateway operation failed"),
       {
         ask: new AskUseCase(handleInbound),
-        remind: new RemindUseCase(handleInbound, conversations, routing, gateway, config.allowlist, clock),
+        remind: new RemindUseCase(handleInbound, gateway, config.allowlist, clock),
         rotate,
         status: new StatusUseCase(conversations, routing, gateway, config.allowlist),
       },

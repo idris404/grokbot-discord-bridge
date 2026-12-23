@@ -6,15 +6,19 @@ export interface BotRouting {
   defaultBotId?: string;
 }
 
-export function resolveBotRoute(routing: BotRouting, message: Pick<InboundMessage, "location" | "roleIds">): string | undefined {
+export function resolveBotSelection(routing: BotRouting, message: Pick<InboundMessage, "location" | "roleIds">) {
   const channelId = routingChannelId(message.location);
-  if (Object.hasOwn(routing.channels, channelId)) return routing.channels[channelId];
+  if (Object.hasOwn(routing.channels, channelId)) return { botId: routing.channels[channelId], explicit: false };
 
   if (message.location.kind === "guild") {
     for (const [roleId, botId] of Object.entries(routing.roles)) {
-      if (message.roleIds.includes(roleId)) return botId;
+      if (message.roleIds.includes(roleId)) return { botId, explicit: true };
     }
   }
 
-  return routing.defaultBotId;
+  return routing.defaultBotId === undefined ? undefined : { botId: routing.defaultBotId, explicit: false };
+}
+
+export function resolveBotRoute(routing: BotRouting, message: Pick<InboundMessage, "location" | "roleIds">): string | undefined {
+  return resolveBotSelection(routing, message)?.botId;
 }

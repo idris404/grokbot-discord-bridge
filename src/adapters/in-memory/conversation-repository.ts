@@ -10,10 +10,35 @@ export class InMemoryConversationRepository implements ConversationRepositoryPor
     return this.conversations.get(key);
   }
 
-  async findThreadConversation(channelId: string, userId: string): Promise<Conversation | undefined> {
-    const matches = [...this.conversations.values()].filter(({ target, userId: owner }) =>
-      target.kind === "guild" && target.parentChannelId && target.channelId === channelId && owner === userId);
-    return matches.length === 1 ? matches[0] : undefined;
+  async listByTarget(channelId: string, userId: string): Promise<Conversation[]> {
+    return this.readByTarget(channelId, userId);
+  }
+
+  private readByTarget(channelId: string, userId: string): Conversation[] {
+    return [...this.conversations.values()].filter((item) => item.target.channelId === channelId && item.userId === userId);
+  }
+
+  async bind(key: string, botId: string, explicit: boolean, newId: () => string): Promise<Conversation> {
+    const current = this.conversations.get(key);
+    if (!current) throw new Error("Cannot bind a missing conversation");
+    const candidates = this.readByTarget(current.target.channelId, current.userId);
+    const selected = candidates.find((candidate) => candidate.botId === botId) ?? current;
+    const updated: Conversation = {
+      ...selected, botId,
+      conversationId: selected.botId === botId ? selected.conversationId : newId(),
+    };
+    delete updated.bindingMode;
+    if (explicit) updated.bindingMode = "explicit";
+    if (explicit || current.bindingMode === "explicit") {
+      for (const candidate of candidates) {
+        if (candidate.key === selected.key || candidate.bindingMode !== "explicit") continue;
+        const routed = { ...candidate };
+        delete routed.bindingMode;
+        this.conversations.set(routed.key, routed);
+      }
+    }
+    this.conversations.set(updated.key, updated);
+    return updated;
   }
 
   saveReminder(reminder: Reminder): void {

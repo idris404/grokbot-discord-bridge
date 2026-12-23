@@ -1,0 +1,56 @@
+{
+  "allowlist": {
+    "dmUserIds": [
+      "100000000000000001"
+    ],
+    "guilds": {
+      "100000000000000002": {
+        "channelIds": [
+          "100000000000000003"
+        ]
+      }
+    }
+  },
+  "historyLimit": 10,
+  "userCooldownMs": 3000,
+  "routing": {
+    "channels": {
+      "100000000000000003": "primary"
+    },
+    "roles": {
+      "100000000000000004": "support"
+    },
+    "defaultBotId": "primary"
+  },
+  "bots": {
+    "primary": {
+      "fallbackBotId": "support",
+      "webhook": {
+        "url": "https://example.invalid/primary",
+        "auth": {
+          "type": "bearer",
+          "tokenEnv": "ROUTINE_WEBHOOK_SECRET"
+        },
+        "payload": {
+          "message": "message",
+          "context": "history",
+          "conversation": "conversation"
+        }
+      }
+    },
+    "support": {
+      "webhook": {
+        "url": "https://example.invalid/support",
+        "auth": {
+          "type": "bearer",
+          "tokenEnv": "SUPPORT_WEBHOOK_SECRET"
+        },
+        "payload": {
+          "message": "message",
+          "context": "history",
+          "conversation": "conversation"
+        }
+      }
+    }
+  }
+}

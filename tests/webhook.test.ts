@@ -131,7 +131,7 @@ describe("routine webhook adapter", () => {
   it.each([401, 403, 404])("does not retry HTTP %i or expose the response body", async (status) => {
     const { gateway, send, wait } = setup();
     send.mockResolvedValueOnce(new Response(credential, { status }));
-    await expect(gateway.dispatch(request)).rejects.toThrow(new Error(`Routine webhook returned HTTP ${status}`));
+    await expect(gateway.dispatch(request)).rejects.toMatchObject({ message: `Routine webhook returned HTTP ${status}`, reason: status });
     expect(wait).not.toHaveBeenCalled();
   });
 
@@ -151,7 +151,7 @@ describe("routine webhook adapter", () => {
     send.mockImplementationOnce(async (_url, options) => new Promise((_resolve, reject) => {
       options?.signal?.addEventListener("abort", () => reject(new Error(`raw detail: ${credential}`)), { once: true });
     }));
-    await expect(gateway.dispatch(request)).rejects.toThrow(new Error("Routine webhook request failed or timed out"));
+    await expect(gateway.dispatch(request)).rejects.toMatchObject({ message: "Routine webhook request failed or timed out", reason: "timeout" });
     expect(send).toHaveBeenCalledTimes(1);
     expect(wait).not.toHaveBeenCalled();
   });

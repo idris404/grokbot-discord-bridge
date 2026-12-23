@@ -29,7 +29,7 @@ export class HandleInboundMessageUseCase {
     return this.dispatch(message, "message", explicitBotId);
   }
 
-  executeCommand(message: InboundMessage, explicitBotId?: string, reminder?: Omit<Reminder, "conversationKey">) {
+  executeCommand(message: InboundMessage, explicitBotId?: string, reminder?: (botId: string) => Omit<Reminder, "conversationKey"> | undefined) {
     return this.dispatch(message, "command", explicitBotId, reminder);
   }
 
@@ -37,18 +37,19 @@ export class HandleInboundMessageUseCase {
     message: InboundMessage,
     source: "message" | "command",
     explicitBotId?: string,
-    reminderDraft?: Omit<Reminder, "conversationKey">,
+    makeReminder?: (botId: string) => Omit<Reminder, "conversationKey"> | undefined,
   ): Promise<"ignored" | "dispatched" | "rate-limited"> {
     const { location, roleIds } = message;
     if (message.fromBot || (source === "message" && location.kind === "guild" && !message.mentionsBot)) return "ignored";
     if (location.kind === "dm" && location.userId !== message.authorId) return "ignored";
     if (!isAllowed(this.settings.allowlist, location, roleIds)) return "ignored";
 
-    const thread = explicitBotId === undefined && location.kind === "guild" && location.parentChannelId
-      ? await this.conversations.findThreadConversation(location.channelId, message.authorId)
-      : undefined;
-    const botId = this.routing.execute(message, explicitBotId ?? thread?.botId);
-    if (!botId) return "ignored";
+    const candidates = await this.conversations.listByTarget(location.channelId, message.authorId);
+    const selection = this.routing.select(message, candidates, explicitBotId);
+    if (!selection) return "ignored";
+    const { botId, explicit } = selection;
+    const reminderDraft = makeReminder?.(botId);
+    if (makeReminder && !reminderDraft) return "ignored";
 
     const receivedAt = this.clock.now();
     const isGuildChannel = location.kind === "guild" && location.parentChannelId === undefined;
@@ -67,22 +68,29 @@ export class HandleInboundMessageUseCase {
       }
     }
 
-    const existing = startThread
-      ? undefined
-      : await this.conversations.findByTarget(location.channelId, message.authorId, botId);
-    const conversation = existing ?? await this.conversations.getOrCreate(key, async () => ({
+    const staleBinding = explicit ? undefined : candidates.find((candidate) => candidate.bindingMode === "explicit");
+    const existing = startThread ? undefined : staleBinding
+      ?? candidates.find((candidate) => candidate.botId === botId)
+      ?? (candidates.length === 1 ? candidates[0] : undefined);
+    const stored = existing ?? await this.conversations.getOrCreate(key, async () => ({
       key,
       conversationId: this.newConversationId(),
       botId,
       userId: message.authorId,
       target: startThread ? await this.chat.getOrCreateThread(message, source) : location,
     }));
+    if (!isAllowed(this.settings.allowlist, stored.target, roleIds)) return "ignored";
+    if (startThread && staleBinding) {
+      await this.conversations.bind(staleBinding.key, botId, false, this.newConversationId);
+    }
+    const conversation = stored.botId !== botId || (stored.bindingMode === "explicit") !== explicit
+      ? await this.conversations.bind(stored.key, botId, explicit, this.newConversationId)
+      : stored;
     if (conversation.historySince !== undefined) {
       const historySince = conversation.historySince;
       history = history.filter((entry) => entry.createdAt > historySince);
     }
 
-    if (!isAllowed(this.settings.allowlist, conversation.target, roleIds)) return "ignored";
     if (source === "command" && !reminderDraft) await this.chat.triggerTyping(conversation.target);
 
     const reminder = reminderDraft ? { ...reminderDraft, conversationKey: conversation.key } : undefined;

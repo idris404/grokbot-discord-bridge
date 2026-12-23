@@ -32,6 +32,10 @@ const migrations = [
 
     CREATE INDEX reminders_by_conversation_due ON reminders (conversation_key, due_at, id);
   `,
+  `
+    ALTER TABLE conversations ADD COLUMN binding_mode TEXT NOT NULL DEFAULT 'routed'
+      CHECK (binding_mode IN ('routed', 'explicit'));
+  `,
 ];
 
 export function migrate(database: DatabaseSync): void {

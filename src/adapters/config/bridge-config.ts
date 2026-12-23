@@ -66,10 +66,20 @@ const botsSchema = z.strictObject({
   userCooldownMs: z.number().int().min(0).max(3_600_000).default(3_000),
   bots: z.record(botId, z.strictObject({
     replyMode,
+    fallbackBotId: botId.optional(),
     routineId: z.string().min(1).max(128).optional(),
     webhook: webhookSchema,
   })),
 }).superRefine(({ bots, routing }, ctx) => {
+  for (const [id, bot] of Object.entries(bots)) {
+    if (bot.fallbackBotId === undefined) continue;
+    if (bot.fallbackBotId === id || !Object.hasOwn(bots, bot.fallbackBotId)) {
+      ctx.addIssue({
+        code: "custom", path: ["bots", id, "fallbackBotId"],
+        message: "fallbackBotId must reference a different configured bot",
+      });
+    }
+  }
   const destinations = [...Object.values(routing.channels), ...Object.values(routing.roles)];
   if (routing.defaultBotId) destinations.push(routing.defaultBotId);
   if (destinations.some((id) => !Object.hasOwn(bots, id))) {
@@ -131,6 +141,8 @@ function configFromEnv(env: Environment) {
 function validate<T>(result: z.ZodSafeParseResult<T>, name: string): T {
   if (result.success) return result.data;
   const paths = result.error.issues.map(({ path }) => path[0]).filter((key) => key !== undefined);
+  const fallbackIssue = result.error.issues.find(({ path }) => path[0] === "bots" && path[2] === "fallbackBotId");
+  if (fallbackIssue) throw new ConfigurationError(`Invalid ${name} (fallbackBotId): ${fallbackIssue.message}`);
   const fields = paths.length ? ` (${[...new Set(paths)].join(", ")})` : "";
   throw new ConfigurationError(`Invalid ${name}${fields}`);
 }

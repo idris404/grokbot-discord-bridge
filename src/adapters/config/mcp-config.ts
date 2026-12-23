@@ -31,3 +31,10 @@ export function parseMcpEnv(env: Readonly<Record<string, string | undefined>>) {
 export function parseMcpListenEnv(env: Readonly<Record<string, string | undefined>>) {
   return parse(listenSchema, env);
 }
+
+export function localMcpOrigin({ MCP_HOST: host, MCP_PORT: port }: z.infer<typeof listenSchema>) {
+  if (host === "::" || host === "::1") return `http://[::1]:${port}`;
+  if (host === "0.0.0.0") return `http://127.0.0.1:${port}`;
+  if (host === "localhost" || (isIP(host) === 4 && host.startsWith("127."))) return `http://${host}:${port}`;
+  throw new ConfigurationError("Local MCP requires a loopback or wildcard MCP_HOST.");
+}

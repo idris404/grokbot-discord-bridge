@@ -30,8 +30,7 @@ npm start
 Guild messages require an explicit bot mention in an allowed channel. If a
 guild specifies role IDs, the sender must have one of those roles. DMs require
 an allowed user ID. Channel routes take precedence over role routes, followed
-by the default bot. Webhook settings are validated, and dispatch is currently
-a stub. Conversation state lives in memory.
+by the default bot. Conversation state lives in memory.
 
 ## MCP server
 
@@ -47,3 +46,23 @@ address and ignores forwarded address headers. Requests that supply an
 The Discord tools accept a channel ID. For guilds with role restrictions, supply
 the matching inbound conversation key so the bridge can recheck the user's
 current Discord roles. Outbound tools deny private threads.
+
+## Routine webhooks
+
+Replace the example URLs with the routine webhook URLs supplied by your Grok
+Bot configuration. Each bot defines JSON field names for its message, history,
+and conversation. Set `payload.messageFormat` to `text` to send just the message
+text in that field.
+
+Supported auth types are `none`, `bearer`, `header`, and `hmac-sha256`. Keep
+credentials in the environment and configure their variable names with
+`tokenEnv` or `secretEnv`. Header auth takes a custom header `name`. HMAC auth
+sends the hex SHA-256 HMAC of the request body in `X-Grok-Signature`.
+
+Dispatch serializes requests per destination and counts attempts, including
+retries, against 200 per routine and 300 globally in a rolling hour. Set the
+same `routineId` for routes that use the same routine. The per-user cooldown is
+3 seconds by default. These limits apply within one running bridge process.
+Retries are bounded and apply to HTTP 429 and 5xx. Each attempt for the same
+message has the same `Idempotency-Key`. Whether the recipient deduplicates
+those attempts depends on its webhook implementation.

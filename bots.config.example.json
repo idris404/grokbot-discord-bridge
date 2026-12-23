@@ -9,6 +9,7 @@
     }
   },
   "historyLimit": 10,
+  "userCooldownMs": 3000,
   "routing": {
     "channels": { "100000000000000003": "primary" },
     "roles": { "100000000000000004": "secondary" },
@@ -16,10 +17,13 @@
   },
   "bots": {
     "primary": {
+      "routineId": "primary-routine",
       "webhook": {
         "url": "https://example.invalid/primary",
         "auth": { "type": "bearer", "tokenEnv": "PRIMARY_WEBHOOK_TOKEN" },
-        "payload": { "message": "message", "context": "history", "conversation": "conversation" }
+        "payload": { "message": "message", "context": "history", "conversation": "conversation" },
+        "timeoutMs": 10000,
+        "maxRetries": 2
       }
     },
     "secondary": {

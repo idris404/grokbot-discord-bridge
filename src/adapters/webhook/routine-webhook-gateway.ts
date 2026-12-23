@@ -1,0 +1,102 @@
+import { createHash, createHmac } from "node:crypto";
+import { setTimeout as sleep } from "node:timers/promises";
+import type { AgentDispatchRequest, AgentGatewayPort, ClockPort } from "../../application/index.js";
+import type { RoutineWebhookConfig } from "../config/bridge-config.js";
+
+function retryAfterMs(value: string | null, now: number): number {
+  if (!value) return 0;
+  if (/^\d+$/.test(value)) return Number(value) * 1_000;
+  const date = Date.parse(value);
+  return Number.isNaN(date) ? 0 : Math.max(0, date - now);
+}
+
+function requireSecret(env: Readonly<Record<string, string | undefined>>, name: string): string {
+  const value = Object.hasOwn(env, name) ? env[name] : undefined;
+  if (!value?.trim() || value.startsWith("replace-with-")) {
+    throw new Error(`Missing routine webhook secret (${name})`);
+  }
+  return value;
+}
+
+function prepareAuth(
+  auth: RoutineWebhookConfig["auth"],
+  env: Readonly<Record<string, string | undefined>>,
+): (headers: Headers, body: string) => void {
+  if (auth.type === "none") return () => {};
+  if (auth.type === "hmac-sha256") {
+    const secret = requireSecret(env, auth.secretEnv);
+    return (headers, body) => headers.set("X-Grok-Signature", createHmac("sha256", secret).update(body).digest("hex"));
+  }
+
+  const secret = requireSecret(env, auth.tokenEnv);
+  const name = auth.type === "bearer" ? "Authorization" : auth.name;
+  const value = auth.type === "bearer" ? `Bearer ${secret}` : secret;
+  try {
+    new Headers({ [name]: value });
+  } catch {
+    throw new Error("Invalid routine webhook credential");
+  }
+  return (headers) => headers.set(name, value);
+}
+
+export class RoutineWebhookGateway implements AgentGatewayPort {
+  private readonly routes: ReadonlyMap<string, {
+    webhook: RoutineWebhookConfig;
+    applyAuth: ReturnType<typeof prepareAuth>;
+  }>;
+
+  constructor(
+    bots: Readonly<Record<string, { webhook: RoutineWebhookConfig }>>,
+    env: Readonly<Record<string, string | undefined>>,
+    private readonly clock: ClockPort,
+    private readonly send: typeof fetch = fetch,
+    private readonly wait: (ms: number) => Promise<void> = sleep,
+  ) {
+    this.routes = new Map(Object.entries(bots).map(([id, { webhook }]) => [
+      id, { webhook, applyAuth: prepareAuth(webhook.auth, env) },
+    ]));
+  }
+
+  async dispatch(request: AgentDispatchRequest): Promise<void> {
+    const { conversation, message, history } = request;
+    const route = this.routes.get(conversation.botId);
+    if (!route) throw new Error("No webhook configured for this bot");
+
+    const { webhook, applyAuth } = route;
+    const { payload } = webhook;
+    const body = JSON.stringify({
+      [payload.message]: payload.messageFormat === "text"
+        ? message.content
+        : { id: message.id, authorId: message.authorId, content: message.content, createdAt: message.createdAt },
+      [payload.context]: history,
+      [payload.conversation]: conversation,
+    });
+    const idempotencyKey = createHash("sha256").update(JSON.stringify([conversation.key, message.id])).digest("hex");
+    const headers = new Headers({ "content-type": "application/json", "idempotency-key": idempotencyKey });
+    applyAuth(headers, body);
+
+    for (let attempt = 0; ; attempt++) {
+      let response: Response;
+      try {
+        response = await this.send(webhook.url, {
+          method: "POST", headers, body, redirect: "error", signal: AbortSignal.timeout(webhook.timeoutMs),
+        });
+      } catch {
+        // Fetch errors can include the endpoint and credentials.
+        throw new Error("Routine webhook request failed or timed out");
+      }
+
+      void response.body?.cancel().catch(() => {});
+      if (response.ok) return;
+      const failure = new Error(`Routine webhook returned HTTP ${response.status}`);
+      const retryable = response.status === 429 || (response.status >= 500 && response.status <= 599);
+      if (!retryable || attempt >= webhook.maxRetries) throw failure;
+
+      const backoff = Math.min(webhook.maxRetryDelayMs, webhook.initialRetryDelayMs * 2 ** attempt);
+      const advised = retryAfterMs(response.headers.get("retry-after"), this.clock.now());
+      if (advised > webhook.maxRetryDelayMs) throw failure;
+      await this.wait(Math.max(backoff, advised));
+      request.beforeRetry?.();
+    }
+  }
+}

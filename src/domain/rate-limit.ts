@@ -19,6 +19,14 @@ export class SlidingWindowRateLimit {
   }
 
   tryRun(routineId: string, userId: string, at: number): RateLimitDecision {
+    return this.recordRun(routineId, at, userId);
+  }
+
+  tryRetry(routineId: string, at: number): RateLimitDecision {
+    return this.recordRun(routineId, at);
+  }
+
+  private recordRun(routineId: string, at: number, userId?: string): RateLimitDecision {
     if (!Number.isFinite(at)) throw new RangeError("Run time must be finite");
     const now = Math.max(this.latestTime, at);
     this.latestTime = now;
@@ -28,10 +36,10 @@ export class SlidingWindowRateLimit {
     }
     if (this.runs.length >= 300) return "global-limit";
     if (this.runs.filter((run) => run.routineId === routineId).length >= 200) return "routine-limit";
-    if (this.lastUserRuns.has(userId)) return "user-cooldown";
+    if (userId !== undefined && this.lastUserRuns.has(userId)) return "user-cooldown";
 
     this.runs.push({ routineId, at: now });
-    this.lastUserRuns.set(userId, now);
+    if (userId !== undefined && this.userCooldownMs > 0) this.lastUserRuns.set(userId, now);
     return "accepted";
   }
 }

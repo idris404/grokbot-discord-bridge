@@ -4,10 +4,13 @@ import { loadBotsConfig, parseBridgeEnv } from "../adapters/config/bridge-config
 import { parseMcpEnv } from "../adapters/config/mcp-config.js";
 import { DiscordGateway } from "../adapters/discord/discord-gateway.js";
 import { InMemoryConversationRepository } from "../adapters/in-memory/conversation-repository.js";
+import { RoutineWebhookGateway } from "../adapters/webhook/routine-webhook-gateway.js";
+import { SlidingWindowRateLimit } from "../domain/index.js";
 import { createMcpApp } from "../adapters/mcp/http-server.js";
 import {
-  AddReactionUseCase, AuthorizeOutboundTarget, FetchHistoryUseCase, HandleInboundMessageUseCase,
-  SendProactiveMessageUseCase, SendReplyUseCase, TriggerTypingUseCase, type AgentGatewayPort,
+  AddReactionUseCase, AuthorizeOutboundTarget, DispatchRoutineUseCase, FetchHistoryUseCase,
+  HandleInboundMessageUseCase, MultiBotRoutingUseCase,
+  SendProactiveMessageUseCase, SendReplyUseCase, TriggerTypingUseCase,
 } from "../application/index.js";
 
 export const mainLayer = "main";
@@ -18,8 +21,16 @@ export async function startBridge(env: Readonly<Record<string, string | undefine
   const config = await loadBotsConfig(settings.BOTS_CONFIG_PATH);
   const chat = new DiscordGateway();
   const conversations = new InMemoryConversationRepository();
-  const gateway: AgentGatewayPort = { dispatch: async () => {} };
-  const handleInbound = new HandleInboundMessageUseCase(chat, gateway, conversations, { now: Date.now }, config);
+  const clock = { now: Date.now };
+  const botIds = Object.keys(config.bots);
+  const routing = new MultiBotRoutingUseCase(config.routing, botIds);
+  const gateway = new DispatchRoutineUseCase(
+    new RoutineWebhookGateway(config.bots, env, clock),
+    clock,
+    new SlidingWindowRateLimit(config.userCooldownMs),
+    new Map(botIds.map((id) => [id, config.bots[id].routineId ?? id])),
+  );
+  const handleInbound = new HandleInboundMessageUseCase(chat, gateway, conversations, clock, config, routing);
   const authorize = new AuthorizeOutboundTarget(chat, conversations, config.allowlist);
   const app = createMcpApp({
     bearerToken: mcp.MCP_BEARER_TOKEN,

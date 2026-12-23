@@ -1,11 +1,10 @@
 import {
   isAllowed,
-  resolveBotRoute,
   type Allowlist,
-  type BotRouting,
   type ChatMessage,
   type InboundMessage,
 } from "../domain/index.js";
+import { MultiBotRoutingUseCase, RoutineRateLimitError } from "./route-routine.js";
 import type { AgentGatewayPort, ChatPlatformPort, ClockPort, ConversationRepositoryPort } from "./ports.js";
 
 export class HandleInboundMessageUseCase {
@@ -14,16 +13,17 @@ export class HandleInboundMessageUseCase {
     private readonly gateway: AgentGatewayPort,
     private readonly conversations: ConversationRepositoryPort,
     private readonly clock: ClockPort,
-    private readonly settings: { allowlist: Allowlist; routing: BotRouting; historyLimit: number },
+    private readonly settings: { allowlist: Allowlist; historyLimit: number },
+    private readonly routing: MultiBotRoutingUseCase,
   ) {}
 
-  async execute(message: InboundMessage): Promise<"ignored" | "dispatched"> {
+  async execute(message: InboundMessage, explicitBotId?: string): Promise<"ignored" | "dispatched" | "rate-limited"> {
     const { location, roleIds } = message;
     if (message.fromBot || (location.kind === "guild" && !message.mentionsBot)) return "ignored";
     if (location.kind === "dm" && location.userId !== message.authorId) return "ignored";
     if (!isAllowed(this.settings.allowlist, location, roleIds)) return "ignored";
 
-    const botId = resolveBotRoute(this.settings.routing, message);
+    const botId = this.routing.execute(message, explicitBotId);
     if (!botId) return "ignored";
 
     const receivedAt = this.clock.now();
@@ -45,7 +45,12 @@ export class HandleInboundMessageUseCase {
       target: location.kind === "guild" ? await this.chat.getOrCreateThread(message) : location,
     }));
 
-    await this.gateway.dispatch({ conversation, message, history, receivedAt });
+    try {
+      await this.gateway.dispatch({ conversation, message, history, receivedAt });
+    } catch (error) {
+      if (error instanceof RoutineRateLimitError) return "rate-limited";
+      throw error;
+    }
     return "dispatched";
   }
 }

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { InMemoryConversationRepository } from "../src/adapters/in-memory/conversation-repository.js";
-import { HandleInboundMessageUseCase, type AgentGatewayPort } from "../src/application/index.js";
+import { HandleInboundMessageUseCase, MultiBotRoutingUseCase, type AgentGatewayPort } from "../src/application/index.js";
 import type { InboundMessage } from "../src/domain/index.js";
 import { FakeChatPlatform } from "./fakes/chat-platform.js";
 
@@ -25,9 +25,12 @@ function setup() {
     { now: () => 10 },
     {
       allowlist: { dmUserIds: ["user"], guilds: { guild: { channelIds: ["channel"], roleIds: ["member"] } } },
-      routing: { channels: { channel: "channel-bot" }, roles: { member: "role-bot" }, defaultBotId: "default" },
       historyLimit: 2,
     },
+    new MultiBotRoutingUseCase(
+      { channels: { channel: "channel-bot" }, roles: { member: "role-bot" }, defaultBotId: "default" },
+      ["channel-bot", "role-bot", "default"],
+    ),
   );
   return { chat, dispatched, useCase };
 }
@@ -63,6 +66,16 @@ describe("HandleInboundMessageUseCase", () => {
       receivedAt: 10,
     });
     expect(dispatched[0].conversation).toBe(dispatched[1].conversation);
+  });
+
+  it("applies allowlists before honoring an explicit bot choice", async () => {
+    const { chat, dispatched, useCase } = setup();
+    expect(await useCase.execute({ ...guildMessage, roleIds: [] }, "role-bot")).toBe("ignored");
+    expect(await useCase.execute(guildMessage, "unknown")).toBe("ignored");
+    expect(chat.calls).toEqual([]);
+
+    expect(await useCase.execute(guildMessage, "role-bot")).toBe("dispatched");
+    expect(dispatched[0].conversation.botId).toBe("role-bot");
   });
 
   it("dispatches allowed DMs through the default route without collecting context", async () => {

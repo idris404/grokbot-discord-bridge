@@ -55,6 +55,26 @@ describe("routine webhook adapter", () => {
     });
   });
 
+  it("maps attachment metadata for text payloads and preserves existing field names", async () => {
+    const file = {
+      id: "100000000000000002", filename: "sample.txt", sizeBytes: 2,
+      url: "https://cdn.discordapp.com/attachments/100000000000000001/100000000000000002/sample.txt",
+    };
+    const input = { ...request, message: { ...request.message, attachments: [file] } };
+    const { gateway, send } = setup({
+      payload: { message: "attachments", context: "history", conversation: "route", messageFormat: "text" },
+    });
+    await gateway.dispatch(input);
+    expect(JSON.parse(String(send.mock.calls[0][1]?.body))).toEqual({
+      attachments: request.message.content, history: request.history, route: request.conversation, _attachments: [file],
+    });
+    const renamed = setup({
+      payload: { message: "message", context: "history", conversation: "route", attachments: "files", messageFormat: "text" },
+    });
+    await renamed.gateway.dispatch(input);
+    expect(JSON.parse(String(renamed.send.mock.calls[0][1]?.body))).toMatchObject({ files: [file] });
+  });
+
   it("supports configurable header auth", async () => {
     const { gateway, send } = setup({ auth: { type: "header", name: "X-Routine-Secret", tokenEnv: "KEY" } });
     await gateway.dispatch(request);

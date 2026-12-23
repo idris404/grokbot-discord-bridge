@@ -8,23 +8,27 @@ import { InMemoryConversationRepository } from "../src/adapters/in-memory/conver
 import { createMcpApp } from "../src/adapters/mcp/http-server.js";
 import {
   AddReactionUseCase, AuthorizeOutboundTarget, FetchHistoryUseCase,
-  SendProactiveMessageUseCase, SendReplyUseCase, TriggerTypingUseCase,
+  SendFileUseCase, SendProactiveMessageUseCase, SendReplyUseCase, TriggerTypingUseCase,
 } from "../src/application/index.js";
+import { maxOutboundFileBytes } from "../src/domain/index.js";
 import { FakeChatPlatform } from "./fakes/chat-platform.js";
 
 const token = "synthetic-mcp-test-token-for-local-tests";
 const channelId = "100000000000000001";
 const messageId = "100000000000000002";
 const blockedId = "100000000000000003";
+const userId = "100000000000000004";
 
 function setup(allowedIps?: readonly string[]) {
   const chat = new FakeChatPlatform();
-  chat.locations.set(channelId, { kind: "dm", channelId, userId: "allowed" });
+  chat.locations.set(channelId, { kind: "dm", channelId, userId });
+  chat.dmChannels.set(userId, { kind: "dm", channelId, userId });
   chat.locations.set(blockedId, { kind: "dm", channelId: blockedId, userId: "blocked" });
-  const access = new AuthorizeOutboundTarget(chat, new InMemoryConversationRepository(), { dmUserIds: ["allowed"], guilds: {} });
+  const access = new AuthorizeOutboundTarget(chat, new InMemoryConversationRepository(), { dmUserIds: [userId], guilds: {} });
   const app = createMcpApp({ bearerToken: token, allowedIps }, {
     reply: new SendReplyUseCase(chat, access),
     send: new SendProactiveMessageUseCase(chat, access),
+    sendFile: new SendFileUseCase(chat, access),
     history: new FetchHistoryUseCase(chat, access),
     typing: new TriggerTypingUseCase(chat, access),
     react: new AddReactionUseCase(chat, access),
@@ -110,7 +114,7 @@ it("executes all Discord tools over MCP Streamable HTTP against fake ports", asy
       await client.connect(transport);
       const catalog = await client.listTools();
       expect(catalog.tools.map(({ name }) => name).sort()).toEqual([
-        "discord_history", "discord_react", "discord_reply", "discord_send", "discord_typing",
+        "discord_history", "discord_react", "discord_reply", "discord_send", "discord_send_file", "discord_typing",
       ]);
       for (const [name, args] of [
         ["discord_reply", { messageId, content: "reply" }],
@@ -129,6 +133,74 @@ it("executes all Discord tools over MCP Streamable HTTP against fake ports", asy
       expect(denied.isError).toBe(true);
       expect(chat.calls.filter(({ action }) => action !== "resolve").map(({ action }) => action))
         .toEqual(["send", "send", "typing", "history", "react"]);
+    } finally {
+      await client.close();
+    }
+  });
+});
+
+it("sends a proactive DM and uploads files using either MCP target form", async () => {
+  const { app, chat } = setup();
+  await serveLocally(app, async (url) => {
+    const client = new Client({ name: "test-client", version: "1.0.0" });
+    try {
+      await client.connect(new StreamableHTTPClientTransport(url, {
+        requestInit: { headers: { authorization: `Bearer ${token}` } },
+      }));
+      const sent = await client.callTool({ name: "discord_send", arguments: { userId, content: "a reminder" } });
+      expect(sent.isError).toBeUndefined();
+      for (const target of [{ userId }, { channelId }]) {
+        const uploaded = await client.callTool({ name: "discord_send_file", arguments: {
+          ...target, base64: "AP8=", filename: "../sample.bin", caption: "hi",
+        } });
+        expect(uploaded.isError).toBeUndefined();
+      }
+
+      for (const args of [
+        { userId, channelId, base64: "AP8=" },
+        { userId, base64: "not base64!" },
+        { userId: blockedId, base64: "AP8=" },
+        { base64: "AP8=" },
+      ]) {
+        const denied = await client.callTool({
+          name: "discord_send_file", arguments: { ...args, filename: "sample.bin" },
+        });
+        expect(denied.isError).toBe(true);
+      }
+      const invalid = await client.callTool({ name: "discord_send", arguments: { userId, channelId, content: "blocked" } });
+      expect(invalid.isError).toBe(true);
+
+      expect(chat.calls.map(({ action }) => action)).toEqual(["open-dm", "send", "open-dm", "file", "resolve", "file"]);
+      expect(chat.calls.at(-1)).toMatchObject({
+        action: "file", channelId,
+        value: { file: { filename: "sample.bin" }, content: "hi" },
+      });
+      const work = chat.calls.at(-1)?.value as { file: { bytes: Uint8Array } };
+      expect([...work.file.bytes]).toEqual([0, 255]);
+    } finally {
+      await client.close();
+    }
+  });
+});
+
+it("accepts an 8 MiB file through MCP HTTP and rejects a decoded payload one byte larger", async () => {
+  const { app, chat } = setup();
+  await serveLocally(app, async (url) => {
+    const client = new Client({ name: "test-client", version: "1.0.0" });
+    try {
+      await client.connect(new StreamableHTTPClientTransport(url, {
+        requestInit: { headers: { authorization: `Bearer ${token}` } },
+      }));
+      for (const size of [maxOutboundFileBytes, maxOutboundFileBytes + 1]) {
+        const result = await client.callTool({ name: "discord_send_file", arguments: {
+          channelId, filename: "boundary.bin", base64: Buffer.alloc(size).toString("base64"),
+        } });
+        expect(Boolean(result.isError)).toBe(size > maxOutboundFileBytes);
+      }
+      const uploads = chat.calls.filter(({ action }) => action === "file");
+      expect(uploads).toHaveLength(1);
+      const upload = uploads[0].value as { file: { bytes: Uint8Array } };
+      expect(upload.file.bytes.byteLength).toBe(maxOutboundFileBytes);
     } finally {
       await client.close();
     }

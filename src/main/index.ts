@@ -11,7 +11,7 @@ import { createMcpApp } from "../adapters/mcp/http-server.js";
 import {
   AddReactionUseCase, AskUseCase, AuthorizeOutboundTarget, DispatchRoutineUseCase, FetchHistoryUseCase,
   HandleInboundMessageUseCase, MultiBotRoutingUseCase, RemindUseCase, RotateConversationUseCase, StatusUseCase,
-  SendProactiveMessageUseCase, SendReplyUseCase, TriggerTypingUseCase,
+  SendFileUseCase, SendProactiveMessageUseCase, SendReplyUseCase, TriggerTypingUseCase,
 } from "../application/index.js";
 
 export const mainLayer = "main";
@@ -41,6 +41,7 @@ export async function startBridge(env: Readonly<Record<string, string | undefine
   }, {
     reply: new SendReplyUseCase(chat, authorize),
     send: new SendProactiveMessageUseCase(chat, authorize),
+    sendFile: new SendFileUseCase(chat, authorize),
     history: new FetchHistoryUseCase(chat, authorize),
     typing: new TriggerTypingUseCase(chat, authorize),
     react: new AddReactionUseCase(chat, authorize),

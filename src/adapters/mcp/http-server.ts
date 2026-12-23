@@ -3,7 +3,9 @@ import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/
 import { Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { createMcpAuthorization, type McpAccess } from "./auth.js";
-import { createDiscordToolServer, type DiscordToolUseCases } from "./discord-tools.js";
+import { createDiscordToolServer, maxBase64FileLength, type DiscordToolUseCases } from "./discord-tools.js";
+
+const maxRequestBodySize = maxBase64FileLength + 128 * 1024;
 
 export function createMcpApp(access: McpAccess, useCases: DiscordToolUseCases) {
   const app = new Hono<{ Bindings: HttpBindings }>();
@@ -16,13 +18,14 @@ export function createMcpApp(access: McpAccess, useCases: DiscordToolUseCases) {
     if (denied === 403) return context.text("Forbidden", 403);
     await next();
   });
-  app.use("/mcp", bodyLimit({ maxSize: 128 * 1024 }));
+  app.use("/mcp", bodyLimit({ maxSize: maxRequestBodySize }));
 
   app.post("/mcp", async (context) => {
     const server = createDiscordToolServer(useCases);
     const transport = new WebStandardStreamableHTTPServerTransport({
       sessionIdGenerator: undefined,
       enableJsonResponse: true,
+      maxRequestBodySize,
     });
     try {
       await server.connect(transport);

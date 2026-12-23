@@ -87,6 +87,7 @@ For the example primary bot, the field mapping is `message`, `history`, and `con
   "message": {
     "id": "100000000000000005",
     "authorId": "100000000000000001",
+    "authorName": "Alex",
     "content": "<@100000000000000009> Plan game night",
     "createdAt": 1760000000000
   },
@@ -94,6 +95,7 @@ For the example primary bot, the field mapping is `message`, `history`, and `con
     {
       "id": "100000000000000004",
       "authorId": "100000000000000001",
+      "authorName": "Alex",
       "content": "Friday at 8 PM, four players.",
       "createdAt": 1759999999000
     }
@@ -113,6 +115,8 @@ For the example primary bot, the field mapping is `message`, `history`, and `con
   "recap": [
     {
       "messageId": "100000000000000004",
+      "authorId": "100000000000000001",
+      "authorName": "Alex",
       "content": "Friday at 8 PM, four players.",
       "createdAt": 1759999999000,
       "replied": true,
@@ -131,7 +135,9 @@ For the example primary bot, the field mapping is `message`, `history`, and `con
 }
 ```
 
-- Timestamps use Unix milliseconds. With `payload.messageFormat: "text"`, the mapped message field is the content string. Otherwise it is the four-field message object shown here. History contains prior message objects. DMs use empty Discord history and a target shaped as `{ "kind": "dm", "channelId": "<dm-channel-id>", "userId": "<recipient-user-id>" }`.
+- Timestamps use Unix milliseconds. With `payload.messageFormat: "text"`, the mapped message field is the content string. In that mode, `conversation.messageMetadata` carries the trigger ID, author ID, name and optional reference. Otherwise the message is the object shown here. History contains prior message objects. DMs use empty Discord history and a target shaped as `{ "kind": "dm", "channelId": "<dm-channel-id>", "userId": "<recipient-user-id>" }`.
+- `authorName` uses the guild nickname when available, then global name, then username. Use `authorId` for identity. SQLite migration v6 adds a nullable display name to recap storage. Older entries lack author metadata. Back up the database before upgrading because older binaries reject v6.
+- For a same-channel Discord reply, `message.referencedMessage` includes `id`, `authorId`, `authorName`, `excerpt` (up to 200 Unicode code points) and `isBot` (any bot). Missing or inaccessible references are omitted. This is quoted context, distinct from the outgoing `conversation.target.replyToMessageId`.
 - `conversation.key` is scoped by channel, author, and bot. Pass the JSON-encoded key unchanged as MCP `conversationKey`. Inline channel conversations have an additional `"inline"` element so they can coexist with existing thread conversations. `conversation.conversationId` identifies the upstream session and changes on `/new`. Following a reset, `conversation.historySince` can carry the reset timestamp.
 - `recap` contains prior messages admitted by the routine rate limiter in the same conversation, including DMs, oldest first. It is omitted when disabled or empty. The bridge keeps at most `recapLimit` entries per active conversation in SQLite as exchanges arrive, and `/new` clears them. Previously stored entries can be reused after re-enabling recap.
 - `replied` tracks successful `discord_reply` calls with the matching `messageId` or `replyToMessageId`. `repliedAt` is the first recorded delivery time in Unix milliseconds and is omitted for entries without a tracked reply. A conversation-only reply cannot identify a specific exchange.

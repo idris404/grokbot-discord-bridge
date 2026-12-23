@@ -160,3 +160,14 @@ describe("routine webhook adapter", () => {
     expect(() => new RoutineWebhookGateway({ primary: { webhook } }, {}, { now: () => 0 })).toThrow("Missing routine webhook secret");
   });
 });
+
+it("keeps text mappings scalar and places author and reference metadata beside the route", async () => {
+  const { gateway, send } = setup({ payload: { message: "text", context: "recent", conversation: "route", messageFormat: "text" } });
+  const referencedMessage = { id: "prev", authorId: "bot", authorName: "Bot", isBot: true, excerpt: "Earlier" };
+  const metadata = { id: request.message.id, authorId: "user", authorName: "Alex", referencedMessage };
+  const history = [{ ...request.history[0], authorName: "Alex" }];
+  await gateway.dispatch({ ...request, message: { ...request.message, ...metadata }, history });
+  expect(JSON.parse(String(send.mock.calls[0][1]?.body))).toEqual({
+    text: "hello", recent: history, route: { ...request.conversation, messageMetadata: metadata },
+  });
+});

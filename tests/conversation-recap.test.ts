@@ -54,6 +54,17 @@ function message(id: string, createdAt: number, location = target): InboundMessa
 }
 
 describe("routine conversation recap", () => {
+  it("retains the original display name across renames and safely omits missing references", async () => {
+    const { inbound, chat, payload } = setup(2);
+    const reference = { id: "prev", authorId: "other", authorName: "Other", excerpt: "Hi", isBot: false };
+    chat.references.set("prev", reference);
+    await inbound.execute({ ...message("a", 1), authorName: "First", referenceId: "prev" });
+    expect(payload().message).toMatchObject({ authorName: "First", referencedMessage: reference });
+    await inbound.execute({ ...message("b", 2), authorName: "Second", referenceId: "deleted" });
+    expect(payload().message).not.toHaveProperty("referencedMessage");
+    expect(payload().recap[0]).toMatchObject({ authorId: target.userId, authorName: "First" });
+  });
+
   it("omits the first recap, reports delivered replies, and sends the latest prior exchanges oldest first", async () => {
     const { inbound, reply, chat, payload } = setup(2);
     await inbound.execute(message("a", 1));

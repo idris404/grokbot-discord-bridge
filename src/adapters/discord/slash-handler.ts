@@ -38,7 +38,9 @@ export async function handleSlashInteraction(
     const location = await resolveLocation();
     const member = interaction.member;
     const roleIds = member ? (Array.isArray(member.roles) ? member.roles : [...member.roles.cache.keys()]) : [];
+    const nickname = member && ("nickname" in member ? member.nickname : member.nick);
     const context = {
+      authorName: nickname ?? interaction.user.globalName ?? interaction.user.username,
       userId: interaction.user.id, roleIds,
       interactionId: interaction.id, createdAt: interaction.createdTimestamp,
     };

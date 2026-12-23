@@ -77,3 +77,22 @@ it("does not retry a later chunk without a reference", async () => {
   await expect(discord.sendMessage(location, "x".repeat(2001), messageId)).rejects.toBe(error);
   expect(send).toHaveBeenCalledTimes(2);
 });
+
+it("uses nickname, global name and username in descending priority for history and references", async () => {
+  const messages = ["Nick", "Global", "User"].map((_, index) => ({
+    id: String(index), member: index === 0 ? { nickname: "Nick" } : null,
+    author: { id: "author", username: "User", globalName: index < 2 ? "Global" : null, bot: true },
+    content: "🌊".repeat(201), createdTimestamp: index,
+  }));
+  const fetch = vi.fn().mockResolvedValueOnce(messages).mockResolvedValueOnce(messages[0])
+    .mockRejectedValueOnce(new Error("Deleted"));
+  vi.mocked(ChannelManager.prototype.fetch).mockResolvedValue({
+    id: channelId, guildId, type: ChannelType.GuildText, isThread: () => false,
+    isTextBased: () => true, isSendable: () => true, messages: { fetch },
+  } as unknown as TextChannel);
+  expect((await discord.fetchHistory(location, 3)).map((item) => item.authorName)).toEqual(["Nick", "Global", "User"]);
+  expect(await discord.fetchReference(location, "0")).toEqual({
+    id: "0", authorId: "author", authorName: "Nick", excerpt: "🌊".repeat(200), isBot: true,
+  });
+  expect(await discord.fetchReference(location, "deleted")).toBeUndefined();
+});

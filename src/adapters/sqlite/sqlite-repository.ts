@@ -179,17 +179,17 @@ export class SqliteRepository implements ConversationRepositoryPort, Conversatio
       if (this.read(key)?.conversationId !== conversationId) return [];
 
       const rows = this.database.prepare(`
-        SELECT message_id AS messageId, content, created_at AS createdAt, replied_at AS repliedAt
+        SELECT message_id AS messageId, author_name AS authorName, content, created_at AS createdAt, replied_at AS repliedAt
         FROM conversation_exchanges
         WHERE conversation_key = ? AND (created_at, message_id) < (?, ?) AND message_id <> ?
         ORDER BY created_at DESC, message_id DESC LIMIT ?
       `).all(key, message.createdAt, message.id, message.id, limit) as (
-        Omit<ConversationExchange, "replied" | "repliedAt"> & { repliedAt: number | null }
+        Omit<ConversationExchange, "replied" | "repliedAt" | "authorName"> & { authorName: string | null; repliedAt: number | null }
       )[];
       this.database.prepare(`
-        INSERT INTO conversation_exchanges (conversation_key, message_id, content, created_at)
-        VALUES (?, ?, ?, ?) ON CONFLICT (conversation_key, message_id) DO NOTHING
-      `).run(key, message.id, message.content, message.createdAt);
+        INSERT INTO conversation_exchanges (conversation_key, message_id, content, created_at, author_name)
+        VALUES (?, ?, ?, ?, ?) ON CONFLICT (conversation_key, message_id) DO NOTHING
+      `).run(key, message.id, message.content, message.createdAt, message.authorName ?? null);
       this.database.prepare(`
         DELETE FROM conversation_exchanges WHERE conversation_key = ? AND message_id IN (
           SELECT message_id FROM conversation_exchanges WHERE conversation_key = ?
@@ -197,8 +197,9 @@ export class SqliteRepository implements ConversationRepositoryPort, Conversatio
         )
       `).run(key, key, limit);
 
-      return rows.reverse().map(({ repliedAt, ...row }) => ({
+      return rows.reverse().map(({ repliedAt, authorName, ...row }) => ({
         ...row,
+        ...(authorName === null ? {} : { authorName, authorId: conversation.userId }),
         replied: repliedAt !== null,
         ...(repliedAt === null ? {} : { repliedAt }),
       }));

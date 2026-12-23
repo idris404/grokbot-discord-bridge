@@ -5,6 +5,7 @@ import type { RotateConversationInput } from "./rotate-conversation.js";
 import { locateRoutedConversation, type MultiBotRoutingUseCase } from "./route-routine.js";
 
 export interface SlashCommandContext extends RotateConversationInput {
+  authorName?: string;
   interactionId: string;
   createdAt: number;
 }
@@ -12,7 +13,7 @@ export interface SlashCommandContext extends RotateConversationInput {
 function commandMessage(context: SlashCommandContext, content: string): InboundMessage {
   return {
     id: context.interactionId, createdAt: context.createdAt, authorId: context.userId,
-    content, location: context.location, roleIds: context.roleIds, mentionsBot: false, fromBot: false,
+    authorName: context.authorName, content, location: context.location, roleIds: context.roleIds, mentionsBot: false, fromBot: false,
   };
 }
 

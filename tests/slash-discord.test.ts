@@ -36,7 +36,7 @@ describe("Discord slash commands", () => {
     const values: Record<string, string> = { prompt: "prompt text", message: "reminder", when: "in 10m", bot: "chosen" };
     const interaction = {
       commandName, id: "interaction", createdTimestamp: 0, inGuild: () => true,
-      user: { id: "u" }, member: { roles: ["role"] }, deferReply, editReply,
+      user: { id: "u", globalName: "Global" }, member: { nick: "Nick", roles: ["role"] }, deferReply, editReply,
       options: { getString: (name: string) => values[name] },
     } as unknown as ChatInputCommandInteraction;
     await handleSlashInteraction(interaction, async () => location, {
@@ -44,7 +44,7 @@ describe("Discord slash commands", () => {
     });
     expect(deferReply).toHaveBeenCalledWith({ flags: MessageFlags.Ephemeral });
     expect(editReply).toHaveBeenCalledWith(expect.stringContaining(feedback));
-    const input = { location, userId: "u", roleIds: ["role"], interactionId: "interaction", createdAt: 0 };
+    const input = { location, authorName: "Nick", userId: "u", roleIds: ["role"], interactionId: "interaction", createdAt: 0 };
     if (commandName === "ask") expect(ask).toHaveBeenCalledWith(input, "prompt text", "chosen");
     if (commandName === "remind") expect(remind).toHaveBeenCalledWith(input, "in 10m", "reminder", "chosen");
     if (commandName === "new") expect(rotate).toHaveBeenCalledWith(input);

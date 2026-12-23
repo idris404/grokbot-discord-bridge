@@ -1,5 +1,5 @@
 import type { ChatPlatformPort } from "../../src/application/index.js";
-import type { ChatLocation, ChatMessage, InboundMessage, OutboundFile } from "../../src/domain/index.js";
+import type { ChatLocation, ChatMessage, ReferencedMessage, InboundMessage, OutboundFile } from "../../src/domain/index.js";
 
 export class FakeChatPlatform implements ChatPlatformPort {
   readonly calls: { action: string; channelId: string; value?: unknown }[] = [];
@@ -28,6 +28,13 @@ export class FakeChatPlatform implements ChatPlatformPort {
 
   async addReaction(location: ChatLocation, messageId: string, emoji: string): Promise<void> {
     this.calls.push({ action: "react", channelId: location.channelId, value: { messageId, emoji } });
+  }
+
+  readonly references = new Map<string, ReferencedMessage>();
+
+  async fetchReference(location: ChatLocation, id: string) {
+    this.calls.push({ action: "reference", channelId: location.channelId, value: id });
+    return this.references.get(id);
   }
 
   history: readonly ChatMessage[] = [];

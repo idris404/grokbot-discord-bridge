@@ -10,13 +10,16 @@ export interface ChatPlatformPort {
   sendMessage(location: ChatLocation, content: string, replyToMessageId?: string): Promise<void>;
 }
 
+export interface AgentDispatchRequest {
+  conversation: Conversation;
+  message: InboundMessage;
+  history: readonly ChatMessage[];
+  receivedAt: number;
+  beforeRetry?: () => void;
+}
+
 export interface AgentGatewayPort {
-  dispatch(request: {
-    conversation: Conversation;
-    message: InboundMessage;
-    history: readonly ChatMessage[];
-    receivedAt: number;
-  }): Promise<void>;
+  dispatch(request: AgentDispatchRequest): Promise<void>;
 }
 
 export interface ConversationRepositoryPort {

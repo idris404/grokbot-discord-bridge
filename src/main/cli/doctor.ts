@@ -194,13 +194,11 @@ async function checkWebhook(
   }
 
   const status = await responseStatus(fetcher, webhook.url, "HEAD");
-  if (status !== undefined && status >= 200 && status < 300) {
-    report("PASS", `Webhook for ${botId} responded to HEAD with ${status}`);
-  } else if (status !== undefined && ((status >= 300 && status < 400) || [400, 401, 403, 405, 501].includes(status))) {
-    report("WARN", `Webhook for ${botId} responded to HEAD with ${status}`, "Confirm the webhook URL. This probe cannot verify routine delivery.");
-  } else {
-    report("FAIL", `Webhook for ${botId} returned ${status ?? "no response"} to HEAD`, "Check the routine URL, service availability, and network access.");
+  if (status === undefined) {
+    report("FAIL", `Webhook for ${botId} returned no response to HEAD`, "Check the routine URL, service availability, and network access.");
+    return;
   }
+  report("WARN", `Webhook for ${botId} responded to HEAD with ${status}`, "Reachable, delivery not verifiable.");
 }
 
 export async function runDoctor(

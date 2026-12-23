@@ -12,8 +12,9 @@ HEAD. It exits with status 1 when a required check fails. Set
 also test public health, confirm that the public MCP endpoint returns 401
 without authorization, and verify an authenticated MCP `initialize` handshake
 over public HTTPS. The webhook probe sends no credentials and never triggers
-a routine with POST. Missing thread permissions are warnings in inline-only
-mode.
+a routine with POST. Any HTTP response produces a warning because it confirms
+reachability only. The probe fails when it receives no HTTP response.
+Missing thread permissions are warnings in inline-only mode.
 
 ## Limits and caveats
 

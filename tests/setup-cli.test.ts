@@ -226,7 +226,7 @@ describe("non-interactive init", () => {
     expect(result.routinePrompt).toContain("durable memory");
     expect(result.routinePrompt).toContain("recap when present");
     expect(result.routinePrompt).toContain("via discord_reply");
-    for (const file of ["README.md", "AGENT-SETUP.md"]) {
+    for (const file of ["docs/CONFIGURATION.md", "AGENT-SETUP.md"]) {
       expect(await readFile(file, "utf8")).toContain(`\`\`\`text\n${result.routinePrompt}\n\`\`\``);
     }
   });

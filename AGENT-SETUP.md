@@ -65,7 +65,7 @@ An existing `bots.config.json` or file selected with `BOTS_CONFIG_PATH` takes pr
 
 Keep the wizard's `.env`. If there is no `bots.config.json`, copy `bots.config.example.json` to that name. Replace the JSON example's guild and channel IDs with the values the wizard stored as `DISCORD_GUILD_ID` and `DISCORD_CHANNEL_ID`. Update the sample channel key under `routing.channels` as well. Use an empty `dmUserIds` array unless the user wants to allowlist specific DM users.
 
-Set `bots.primary.webhook.url` to the routine webhook URL and keep the secret in `ROUTINE_WEBHOOK_SECRET` in `.env`, as referenced by the example's `auth.tokenEnv`. For thread replies, set the bot's JSON `replyMode` to `"thread"`. If the webhook URL embeds a credential, keep that JSON file private too. [JSON configuration reference](README.md#json-configuration)
+Set `bots.primary.webhook.url` to the routine webhook URL and keep the secret in `ROUTINE_WEBHOOK_SECRET` in `.env`, as referenced by the example's `auth.tokenEnv`. For thread replies, set the bot's JSON `replyMode` to `"thread"`. If the webhook URL embeds a credential, keep that JSON file private too. [JSON configuration reference](docs/CONFIGURATION.md#json-configuration)
 
 ## Step 4 — Start the bridge and expose a stable HTTPS endpoint
 

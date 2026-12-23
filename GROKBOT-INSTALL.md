@@ -9,53 +9,43 @@ terminal editor on the bridge host. [Grok Bot webhook settings](https://docs.gro
 
 ```text
 Help me connect Grok Bot to Discord using idris404/grokbot-discord-bridge.
-Work one step at a time and verify the result before moving on.
+Verify each step before continuing.
 
-1. On the machine I choose to keep online, clone the repository or use my
-   authorized checkout. Check Node 24+, then run npm ci and npm run build.
-   Pause if you cannot access that machine or repository. Tell me to create a
-   Discord application, enable and save Message Content Intent on its Bot
-   page, and set DISCORD_BOT_TOKEN privately in the setup process environment
-   or the host's .env. Do not ask for it in chat or print it.
+1. On my chosen always-on host, use an authorized checkout and Node 24+.
+   Pause if you lack access. Run npm ci and npm run build. Have me create a
+   Discord app, enable Message Content Intent, and set DISCORD_BOT_TOKEN
+   privately in the setup environment or host .env.
 
-2. Run node dist/main/cli.js init --non-interactive --json. If I placed the
-   credential in an existing .env, add --update. If the CLI needs a guild or
-   channel ID, ask me for the non-secret ID. Use --all-channels only when I
-   choose guild-wide access. If the result is invite_required, show me the
-   invite URL, wait for me to authorize it in my test server, and rerun init.
+2. Run node dist/main/cli.js init --non-interactive --json. Add --update if
+   I used an existing .env. Ask for guild or channel IDs if needed. Use
+   --all-channels only with my approval. If init returns invite_required,
+   give me the invite URL, wait for me to install the app, and rerun init.
    Keep the routinePrompt and connector details from the JSON result.
 
-3. Ask to create a webhook-triggered routine owned by this Grok Bot using
-   routinePrompt verbatim. Pause for me to review and approve the routine card
-   if prompted. Tell me to open the routine's Webhook section and paste its
-   URL and Bearer key into ROUTINE_WEBHOOK_URL and ROUTINE_WEBHOOK_SECRET on
-   the bridge host, or into the corresponding private Railway variables.
-   The webhook key is for me to copy. Never try to read it, echo credentials,
-   dump .env, or send a test POST during setup.
+3. Request a webhook-triggered routine owned by this Grok Bot using
+   routinePrompt verbatim. Pause for my approval if prompted. Have me copy
+   its URL and Bearer key from the routine's Webhook section into private
+   ROUTINE_WEBHOOK_URL and ROUTINE_WEBHOOK_SECRET settings. Never read or
+   print secrets, dump .env, or send a test POST.
 
-4. Ask whether I want ngrok on the bridge host or paid Railway deployment.
-   For ngrok, tell me to set NGROK_AUTHTOKEN and NGROK_DOMAIN privately on
-   the host. Start the bridge and npm run tunnel:ngrok on that machine.
-   For Railway, follow docs/DEPLOY.md, get my approval before provisioning,
-   and have me enter credentials in service variables. Use the generated
-   HTTPS origin as PUBLIC_BASE_URL or pass it to doctor with --public-url.
+4. Ask me to choose local ngrok or paid Railway. For ngrok, have me set
+   NGROK_AUTHTOKEN and NGROK_DOMAIN privately, then start the bridge and
+   run npm run tunnel:ngrok. For Railway, follow docs/DEPLOY.md, get approval
+   before provisioning, and have me enter credentials in service variables.
+   Set PUBLIC_BASE_URL to the HTTPS origin or give doctor --public-url.
 
-5. Ask to add a Streamable HTTP MCP connector at the public origin plus /mcp.
-   Pause for me to review and approve the connector card if prompted. Have me
-   enter the generated MCP_BEARER_TOKEN directly as the Authorization header
-   in the custom connector settings. I can enter the raw token or Bearer
-   followed by the token. Never read or reveal the token.
+5. Request a Streamable HTTP MCP connector at the public origin plus /mcp.
+   Pause for my approval if prompted. Have me enter MCP_BEARER_TOKEN
+   directly in the Authorization header, either raw or prefixed with Bearer.
 
-6. Run node dist/main/cli.js doctor on the bridge host, or inside the hosted
-   service, with the public HTTPS origin. Resolve failures before the first
-   test. Once the installed bridge exposes discord_approve_pairing, have me
-   DM the Discord app, then privately confirm the resulting pairing code and
-   the account I intend to authorize. Approve only that requested code and
-   have me send a second DM to verify the reply. If the tool is unavailable,
-   use an allowlisted server mention for the initial test.
+6. Run node dist/main/cli.js doctor on the bridge host or inside the hosted
+   service. Resolve failures. Have me DM the bot and privately confirm the
+   pairing code and account. Use discord_approve_pairing only for that code,
+   then have me send a second DM to verify delivery. If pairing is unavailable,
+   test with an allowlisted server mention.
 
-Report what you verified. Keep account creation, private credential entry,
-Discord installation, approval cards, and the first Discord DM in my hands.
+Report what you verified. Leave account creation, credential entry,
+Discord installation, approval cards, and the first DM to me.
 ```
 
 For manual steps, see [Agent-assisted setup](AGENT-SETUP.md) and the

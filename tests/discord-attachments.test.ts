@@ -1,4 +1,4 @@
-import { AttachmentBuilder, ChannelType, Client, Collection, Events, type ClientEvents, type DMChannel } from "discord.js";
+import { AttachmentBuilder, ChannelType, Client, Collection, Events, MessageType, type ClientEvents, type DMChannel } from "discord.js";
 import { expect, it, vi } from "vitest";
 import { DiscordGateway } from "../src/adapters/discord/discord-gateway.js";
 import type { InboundMessage } from "../src/domain/index.js";
@@ -26,9 +26,9 @@ it("extracts safe metadata from partial DM events and sends multipart files to a
     });
     const client = login.mock.contexts[0] as Client;
     client.emit(Events.MessageCreate, {
-      id: "100000000000000004", channelId, content: "", createdTimestamp: 0,
+      id: "100000000000000004", channelId, type: MessageType.Reply, reference: { channelId, messageId: "previous" }, content: "", createdTimestamp: 0,
       channel: { type: ChannelType.DM, isThread: () => false },
-      author: { id: userId, bot: false }, system: false, webhookId: null,
+      author: { id: userId, username: "user", bot: false }, system: false, webhookId: null,
       attachments: new Collection([
         [fileId, { id: fileId, name: "../note.txt", size: 2, url, contentType: "text/plain" }],
         ["unsafe", { id: "unsafe", name: "unsafe.txt", size: 1, url: "https://example.invalid/file", contentType: null }],
@@ -36,7 +36,7 @@ it("extracts safe metadata from partial DM events and sends multipart files to a
     } as unknown as ClientEvents[Events.MessageCreate][0]);
     expect(received).toHaveBeenCalledWith(expect.objectContaining({
       location: { kind: "dm", channelId, userId },
-      mentionsBot: false,
+      mentionsBot: false, referenceId: "previous", authorName: "user",
       attachments: [{ id: fileId, filename: "note.txt", url, sizeBytes: 2, contentType: "text/plain" }],
     }));
 

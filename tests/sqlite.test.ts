@@ -135,17 +135,17 @@ describe("SQLite reminders and migrations", () => {
     original.save(conversation);
     database.exec("DROP TABLE dm_pairing_codes; DROP TABLE dm_allowlist; DROP TABLE conversation_exchanges; DROP TABLE reminders; ALTER TABLE conversations DROP COLUMN binding_mode; PRAGMA user_version = 1;");
     migrate(database);
-    expect(database.prepare("PRAGMA user_version").get()?.user_version).toBe(5);
+    expect(database.prepare("PRAGMA user_version").get()?.user_version).toBe(6);
     expect(await original.find(conversation.key)).toEqual(conversation);
     original.saveReminder(reminder);
     migrate(database);
     expect(original.listReminders(conversation.key)).toEqual([reminder]);
   });
 
-  it("initializes a fresh database through version 5 with routed bindings, recap storage, and DM pairing tables", async () => {
+  it("initializes a fresh database through version 6 with routed bindings, recap storage, and DM pairing tables", async () => {
     const database = new DatabaseSync(":memory:");
     const repository = setup(database);
-    expect(database.prepare("PRAGMA user_version").get()?.user_version).toBe(5);
+    expect(database.prepare("PRAGMA user_version").get()?.user_version).toBe(6);
     expect(database.prepare("SELECT name FROM sqlite_master WHERE name = 'conversation_exchanges'").get()?.name)
       .toBe("conversation_exchanges");
     expect(database.prepare("SELECT name FROM sqlite_master WHERE name = 'dm_pairing_codes'").get()?.name)
@@ -158,7 +158,7 @@ describe("SQLite reminders and migrations", () => {
     expect(repository.recordExchange(conversation, { id: "m1", authorId: "user", content: "first", createdAt: 1 }, 10)).toEqual([]);
   });
 
-  it("upgrades routing schema v3 through v5 without changing explicit bindings", async () => {
+  it("upgrades routing schema v3 through v6 without changing explicit bindings", async () => {
     const database = new DatabaseSync(":memory:");
     const repository = setup(database);
     const explicit = { ...conversation, bindingMode: "explicit" } as const;
@@ -166,7 +166,7 @@ describe("SQLite reminders and migrations", () => {
     database.exec("DROP TABLE dm_pairing_codes; DROP TABLE dm_allowlist; DROP TABLE conversation_exchanges; PRAGMA user_version = 3;");
 
     migrate(database);
-    expect(database.prepare("PRAGMA user_version").get()?.user_version).toBe(5);
+    expect(database.prepare("PRAGMA user_version").get()?.user_version).toBe(6);
     expect(await repository.find(conversation.key)).toEqual(explicit);
     expect(repository.recordExchange(explicit, { id: "m1", authorId: "user", content: "first", createdAt: 1 }, 10)).toEqual([]);
   });
@@ -190,7 +190,7 @@ describe("SQLite reminders and migrations", () => {
     expect(database.isOpen).toBe(false);
   });
 
-  it("upgrades a version 2 file through v3, v4, and v5 and preserves conversations, reminders and recap across reopens", async () => {
+  it("upgrades a version 2 file through v3, v4, v5, and v6 and preserves conversations, reminders and recap across reopens", async () => {
     const directory = mkdtempSync(join(tmpdir(), "grokbot-sqlite-"));
     const path = join(directory, "data", "bridge.sqlite");
     try {
@@ -220,7 +220,7 @@ describe("SQLite reminders and migrations", () => {
       }
       const upgraded = new DatabaseSync(path);
       try {
-        expect(upgraded.prepare("PRAGMA user_version").get()?.user_version).toBe(5);
+        expect(upgraded.prepare("PRAGMA user_version").get()?.user_version).toBe(6);
         expect(upgraded.prepare("SELECT binding_mode FROM conversations").get()?.binding_mode).toBe("routed");
         expect(upgraded.prepare("SELECT name FROM sqlite_master WHERE name = 'conversation_exchanges'").get()?.name)
           .toBe("conversation_exchanges");
@@ -245,7 +245,7 @@ describe("SQLite reminders and migrations", () => {
     }
   });
 
-  it.each([2, 3, 4] as const)("upgrades a genuine schema v%i file to v5 cleanly without losing data", async (fromVersion) => {
+  it.each([2, 3, 4] as const)("upgrades a genuine schema v%i file to v6 cleanly without losing data", async (fromVersion) => {
     const directory = mkdtempSync(join(tmpdir(), `grokbot-sqlite-v${fromVersion}-`));
     const path = join(directory, "bridge.sqlite");
     try {
@@ -351,9 +351,9 @@ describe("SQLite reminders and migrations", () => {
 
       const checkDb = new DatabaseSync(path);
       try {
-        expect(checkDb.prepare("PRAGMA user_version").get()?.user_version).toBe(5);
+        expect(checkDb.prepare("PRAGMA user_version").get()?.user_version).toBe(6);
         migrate(checkDb);
-        expect(checkDb.prepare("PRAGMA user_version").get()?.user_version).toBe(5);
+        expect(checkDb.prepare("PRAGMA user_version").get()?.user_version).toBe(6);
         expect(checkDb.prepare("SELECT user_id FROM dm_allowlist WHERE user_id = ?").get("100000000000000077")?.user_id)
           .toBe("100000000000000077");
       } finally {

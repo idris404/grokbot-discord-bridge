@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { once } from "node:events";
 import { serve } from "@hono/node-server";
 import { loadBotsConfig, parseBridgeEnv } from "../adapters/config/bridge-config.js";
@@ -30,7 +31,7 @@ export async function startBridge(env: Readonly<Record<string, string | undefine
     new SlidingWindowRateLimit(config.userCooldownMs),
     new Map(botIds.map((id) => [id, config.bots[id].routineId ?? id])),
   );
-  const handleInbound = new HandleInboundMessageUseCase(chat, gateway, conversations, clock, config, routing);
+  const handleInbound = new HandleInboundMessageUseCase(chat, gateway, conversations, clock, config, routing, randomUUID);
   const authorize = new AuthorizeOutboundTarget(chat, conversations, config.allowlist);
   const app = createMcpApp({
     bearerToken: mcp.MCP_BEARER_TOKEN,

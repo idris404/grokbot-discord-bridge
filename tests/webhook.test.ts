@@ -8,7 +8,7 @@ import type { AgentDispatchRequest } from "../src/application/index.js";
 const webhook = parseBotsConfig(example).bots.primary.webhook;
 const credential = "synthetic-webhook-credential";
 const request: AgentDispatchRequest = {
-  conversation: { key: "key", botId: "primary", userId: "user", target: { kind: "dm", channelId: "dm", userId: "user" } },
+  conversation: { key: "key", conversationId: "test-conversation-id", botId: "primary", userId: "user", target: { kind: "dm", channelId: "dm", userId: "user" } },
   message: {
     id: "message", authorId: "user", content: "hello", createdAt: 0, location: { kind: "dm", channelId: "dm", userId: "user" },
     roleIds: [], mentionsBot: false, fromBot: false,

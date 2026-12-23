@@ -2,7 +2,13 @@ import type { ChatLocation } from "./message.js";
 
 export interface Conversation {
   key: string;
+  conversationId: string;
+  historySince?: number;
   botId: string;
   userId: string;
   target: ChatLocation;
+}
+
+export function conversationKeyFor(location: ChatLocation, userId: string, botId: string): string {
+  return JSON.stringify([location.channelId, userId, botId]);
 }

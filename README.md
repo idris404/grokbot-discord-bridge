@@ -55,8 +55,9 @@ node dist/main/cli.js init
 ```
 
 The packaged CLI exposes the same commands as `grokbot-discord-bridge init`,
-`grokbot-discord-bridge start`, `grokbot-discord-bridge invite-url [appId]`,
-and `grokbot-discord-bridge doctor`. The bridge uses Node's built-in SQLite
+`grokbot-discord-bridge start`, `grokbot-discord-bridge up`,
+`grokbot-discord-bridge invite-url [appId]`, and
+`grokbot-discord-bridge doctor`. The bridge uses Node's built-in SQLite
 driver and can reopen existing bridge databases.
 
 Create a Discord application and copy the Bot token from its **Bot** page
@@ -291,11 +292,13 @@ in the routine result.
 
 ## 4. Start the bridge and connect MCP
 
-Start from the repository root. `npm start` reads `.env` when present. Exported environment variables take precedence.
+Start from the repository root. `npm start` reads `.env` when present. Exported environment variables take precedence. Use `npm run up` (or `grokbot-discord-bridge up`) for supervised local execution that builds `dist/` automatically when missing, restarts the bridge on unexpected exits with exponential backoff (1s–30s, resetting after 60s of stable uptime), and forwards `SIGINT` and `SIGTERM` cleanly.
 
 ```sh
 npm run build
 npm start
+# Or run under the local supervisor:
+npm run up
 ```
 
 Or use Docker Compose with its non-root Node 24 image and persistent `bridge-data` volume:

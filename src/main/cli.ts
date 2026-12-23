@@ -7,8 +7,9 @@ import { ConfigurationError } from "../adapters/config/configuration-error.js";
 import { createInviteUrl } from "../adapters/discord/invite-url.js";
 import { runDoctor } from "./cli/doctor.js";
 import { runInit } from "./cli/init.js";
+import { runUp } from "./cli/up.js";
 
-const usage = "Usage: grokbot-discord-bridge <start | invite-url [appId] | init | doctor [--public-url URL]>";
+const usage = "Usage: grokbot-discord-bridge <start | up | invite-url [appId] | init | doctor [--public-url URL]>";
 
 function loadOptionalEnv() {
   try {
@@ -88,6 +89,10 @@ async function main([command, ...args]: string[]) {
       if (args.length) throw new ConfigurationError(usage);
       loadOptionalEnv();
       await import("./run.js");
+      return;
+    case "up":
+      if (args.length) throw new ConfigurationError(usage);
+      process.exitCode = await runUp();
       return;
     case "invite-url":
       if (args.length > 1) throw new ConfigurationError(usage);

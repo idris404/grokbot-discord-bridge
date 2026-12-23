@@ -1,13 +1,15 @@
-import { describe, expect, it } from "vitest";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import example from "../bots.config.example.json";
-import { loadBotsConfig, parseBotsConfig, parseBridgeEnv } from "../src/adapters/config/bridge-config.js";
+import { loadBotsConfig, loadBridgeConfig, parseBotsConfig, parseBridgeEnv } from "../src/adapters/config/bridge-config.js";
 
 describe("bridge configuration", () => {
   it("loads the placeholder example and validates its routes", async () => {
     const config = await loadBotsConfig("bots.config.example.json");
     expect(config.bots.primary.replyMode).toBe("inline");
     expect(config.routing.defaultBotId).toBe("primary");
-    expect(Object.keys(config.bots)).toEqual(["primary", "secondary"]);
   });
 
   it("accepts a per-bot thread opt-in and rejects unknown reply modes", () => {
@@ -41,5 +43,111 @@ describe("bridge configuration", () => {
       ...example,
       bots: { ...example.bots, primary: { webhook: { ...primary.webhook, payload: { message: "x", context: "x", conversation: "y" } } } },
     })).toThrow("Invalid bots configuration (bots)");
+  });
+});
+
+describe("environment-only single-bot configuration", () => {
+  const env = {
+    DISCORD_BOT_TOKEN: "synthetic-discord-token",
+    ROUTINE_WEBHOOK_URL: "https://example.invalid/routine",
+    ROUTINE_WEBHOOK_SECRET: "synthetic-webhook-secret",
+  };
+  const guild = "100000000000000002";
+  const channel = "100000000000000003";
+  const user = "100000000000000004";
+  let directory: string;
+
+  beforeEach(async () => {
+    directory = await mkdtemp(join(tmpdir(), "grokbot-config-"));
+  });
+
+  afterEach(async () => {
+    await rm(directory, { recursive: true, force: true });
+  });
+
+  it("builds a primary route with inline replies and fail-closed allowlists", async () => {
+    const { config } = await loadBridgeConfig(env, directory);
+    expect(config.allowlist).toEqual({ guilds: {}, dmUserIds: [] });
+    expect(config.routing).toEqual({ channels: {}, roles: {}, defaultBotId: "primary" });
+    expect(Object.keys(config.bots)).toEqual(["primary"]);
+    expect(config.bots.primary).toMatchObject({
+      replyMode: "inline",
+      webhook: {
+        url: env.ROUTINE_WEBHOOK_URL,
+        auth: { type: "bearer", tokenEnv: "ROUTINE_WEBHOOK_SECRET" },
+        payload: { message: "message", context: "history", conversation: "conversation", messageFormat: "object" },
+      },
+    });
+  });
+
+  it("supports singular allowlists and thread replies", async () => {
+    const { config } = await loadBridgeConfig({
+      ...env, DISCORD_GUILD_ID: guild, DISCORD_CHANNEL_ID: channel, DISCORD_DM_USER_ID: user,
+      DISCORD_REPLY_MODE: "thread",
+    }, directory);
+    expect(config.allowlist).toEqual({ guilds: { [guild]: { channelIds: [channel] } }, dmUserIds: [user] });
+    expect(config.bots.primary.replyMode).toBe("thread");
+  });
+
+  it("uses trimmed plural lists in preference to singular values", async () => {
+    const extra = "100000000000000005";
+    const { config } = await loadBridgeConfig({
+      ...env,
+      DISCORD_GUILD_IDS: `${guild}, ${extra}`, DISCORD_GUILD_ID: "unused",
+      DISCORD_CHANNEL_IDS: `${channel}, ${extra}`, DISCORD_CHANNEL_ID: "unused",
+      DISCORD_DM_USER_IDS: `${user}, ${extra}`, DISCORD_DM_USER_ID: "unused",
+    }, directory);
+    expect(config.allowlist).toEqual({
+      guilds: { [guild]: { channelIds: [channel, extra] }, [extra]: { channelIds: [channel, extra] } },
+      dmUserIds: [user, extra],
+    });
+  });
+
+  it("supports the Grok webhook aliases and prefers canonical values", async () => {
+    const aliases = { GROK_WEBHOOK_URL: "https://example.invalid/alias", GROK_WEBHOOK_TOKEN: "synthetic-alias" };
+    const fallback = await loadBridgeConfig({ DISCORD_BOT_TOKEN: env.DISCORD_BOT_TOKEN, ...aliases }, directory);
+    expect(fallback.config.bots.primary.webhook).toMatchObject({
+      url: aliases.GROK_WEBHOOK_URL, auth: { type: "bearer", tokenEnv: "GROK_WEBHOOK_TOKEN" },
+    });
+    const canonical = await loadBridgeConfig({ ...env, ...aliases }, directory);
+    expect(canonical.config.bots.primary.webhook).toMatchObject({
+      url: env.ROUTINE_WEBHOOK_URL, auth: { type: "bearer", tokenEnv: "ROUTINE_WEBHOOK_SECRET" },
+    });
+  });
+
+  it.each([undefined, "custom.json"])("prefers an existing multi-bot JSON file (%s)", async (path) => {
+    const multiBot = { ...example, bots: { ...example.bots, secondary: example.bots.primary } };
+    await writeFile(join(directory, path ?? "bots.config.json"), JSON.stringify(multiBot));
+    const { config } = await loadBridgeConfig({
+      DISCORD_BOT_TOKEN: env.DISCORD_BOT_TOKEN, BOTS_CONFIG_PATH: path, DISCORD_REPLY_MODE: "invalid",
+    }, directory);
+    expect(config).toEqual(parseBotsConfig(multiBot));
+  });
+
+  it.each(["missing.json", "bots.config.json"])("rejects explicitly selected missing config %s", async (path) => {
+    await expect(loadBridgeConfig({ ...env, BOTS_CONFIG_PATH: path }, directory))
+      .rejects.toThrow("Bots configuration file not found. Check BOTS_CONFIG_PATH.");
+  });
+
+  it("rejects malformed existing JSON even if fallback settings are valid", async () => {
+    await writeFile(join(directory, "bots.config.json"), "{");
+    await expect(loadBridgeConfig(env, directory)).rejects.toThrow("Could not read the bots configuration as JSON");
+  });
+
+  it("names the required missing environment variables", async () => {
+    await expect(loadBridgeConfig({}, directory)).rejects.toThrow("DISCORD_BOT_TOKEN");
+    await expect(loadBridgeConfig({ DISCORD_BOT_TOKEN: env.DISCORD_BOT_TOKEN }, directory))
+      .rejects.toThrow("(ROUTINE_WEBHOOK_URL, ROUTINE_WEBHOOK_SECRET)");
+  });
+
+  it.each([
+    ["ROUTINE_WEBHOOK_URL", "http://example.invalid"],
+    ["ROUTINE_WEBHOOK_SECRET", " "],
+    ["ROUTINE_WEBHOOK_SECRET", "replace-with-webhook-token"],
+    ["DISCORD_CHANNEL_IDS", `${channel},`],
+    ["DISCORD_REPLY_MODE", "unknown"],
+  ])("rejects invalid %s without printing its value", async (key, value) => {
+    await expect(loadBridgeConfig({ ...env, [key]: value }, directory))
+      .rejects.toThrow(`(${key})`);
   });
 });

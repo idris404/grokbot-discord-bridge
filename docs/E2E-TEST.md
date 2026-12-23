@@ -27,7 +27,7 @@ Create `.env` from `.env.example` if you do not already have a local file. Repla
 | --- | --- | --- |
 | `DISCORD_BOT_TOKEN` | `replace-with-discord-bot-token` | Required Discord Bot token. |
 | `BOTS_CONFIG_PATH` | `bots.config.json` | Path to the bots JSON, relative to the working directory unless absolute. Defaults to `bots.config.json`. |
-| `PRIMARY_WEBHOOK_TOKEN` | `replace-with-webhook-token` | Required for the sample's Bearer webhook auth. The key must match `bots.primary.webhook.auth.tokenEnv`. Custom header auth also uses `tokenEnv`; HMAC auth uses the variable named by `secretEnv`. |
+| `ROUTINE_WEBHOOK_SECRET` | `replace-with-webhook-token` | Required for the sample's Bearer webhook auth. The key must match `bots.primary.webhook.auth.tokenEnv`. Custom header auth also uses `tokenEnv`; HMAC auth uses the variable named by `secretEnv`. |
 | `MCP_HOST` | `127.0.0.1` | Listener bind address. Defaults to loopback. |
 | `MCP_PORT` | `3030` | Listener TCP port. Defaults to `3030`. |
 | `MCP_BEARER_TOKEN` | `replace-with-a-long-random-mcp-token` | Required independent MCP secret. Use 32 or more characters, for example a locally generated hex string. |
@@ -59,7 +59,7 @@ Save the following as `bots.config.json` for one routine. Replace the fake guild
       "routineId": "primary-routine",
       "webhook": {
         "url": "https://example.invalid/replace-with-routine-webhook",
-        "auth": { "type": "bearer", "tokenEnv": "PRIMARY_WEBHOOK_TOKEN" },
+        "auth": { "type": "bearer", "tokenEnv": "ROUTINE_WEBHOOK_SECRET" },
         "payload": {
           "message": "message",
           "context": "history",
@@ -76,14 +76,14 @@ Save the following as `bots.config.json` for one routine. Replace the fake guild
 }
 ```
 
-`historyLimit` allows 0–99 prior messages and applies to guild mentions. `userCooldownMs` defaults to 3000. Channel routes take precedence over role routes, then the default. Use a shared `routineId` for bot entries that trigger the same routine so their attempts share the hourly limit. When omitted, the bot ID doubles as the routine ID. For auth, choose the mode the destination actually expects. The other accepted forms are `{"type":"none"}`, `{"type":"header","name":"X-Routine-Secret","tokenEnv":"PRIMARY_WEBHOOK_TOKEN"}`, and `{"type":"hmac-sha256","secretEnv":"PRIMARY_WEBHOOK_TOKEN"}`.
+`historyLimit` allows 0–99 prior messages and applies to guild mentions. `userCooldownMs` defaults to 3000. Channel routes take precedence over role routes, then the default. Use a shared `routineId` for bot entries that trigger the same routine so their attempts share the hourly limit. When omitted, the bot ID doubles as the routine ID. For auth, choose the mode the destination actually expects. The other accepted forms are `{"type":"none"}`, `{"type":"header","name":"X-Routine-Secret","tokenEnv":"ROUTINE_WEBHOOK_SECRET"}`, and `{"type":"hmac-sha256","secretEnv":"ROUTINE_WEBHOOK_SECRET"}`.
 
 ## Start the bridge and tunnel
 
-From the repository root, load the local file explicitly. `npm start` expects values already in the process environment.
+From the repository root, start the bridge. `npm start` loads `.env` when present.
 
 ```sh
-node --env-file=.env dist/main/run.js
+npm start
 ```
 
 The HTTP listener starts after Discord Gateway becomes ready. From a second terminal, check the default endpoint.

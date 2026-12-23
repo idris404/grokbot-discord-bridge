@@ -3,8 +3,7 @@
     "dmUserIds": ["100000000000000001"],
     "guilds": {
       "100000000000000002": {
-        "channelIds": ["100000000000000003"],
-        "roleIds": ["100000000000000004"]
+        "channelIds": ["100000000000000003"]
       }
     }
   },
@@ -12,7 +11,7 @@
   "userCooldownMs": 3000,
   "routing": {
     "channels": { "100000000000000003": "primary" },
-    "roles": { "100000000000000004": "secondary" },
+    "roles": {},
     "defaultBotId": "primary"
   },
   "bots": {
@@ -20,17 +19,10 @@
       "routineId": "primary-routine",
       "webhook": {
         "url": "https://example.invalid/primary",
-        "auth": { "type": "bearer", "tokenEnv": "PRIMARY_WEBHOOK_TOKEN" },
+        "auth": { "type": "bearer", "tokenEnv": "ROUTINE_WEBHOOK_SECRET" },
         "payload": { "message": "message", "context": "history", "conversation": "conversation" },
         "timeoutMs": 10000,
         "maxRetries": 2
-      }
-    },
-    "secondary": {
-      "webhook": {
-        "url": "https://example.invalid/secondary",
-        "auth": { "type": "none" },
-        "payload": { "message": "text", "context": "context", "conversation": "thread" }
       }
     }
   }

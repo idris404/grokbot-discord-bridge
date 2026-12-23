@@ -31,7 +31,7 @@ export function createMcpAuthorization({ bearerToken, allowedIps, allowedOrigins
     if (origin !== null && !allowedOrigins.includes(origin)) return 403;
 
     const authorization = request.headers.get("authorization") ?? "";
-    const match = /^Bearer ([A-Za-z0-9._~+/-]+=*)$/i.exec(authorization);
+    const match = /^(?:Bearer )?([A-Za-z0-9._~+/-]+=*)$/i.exec(authorization);
     if (!match || !timingSafeEqual(expected, digest(match[1]))) return 401;
 
     if (allowedIps !== undefined) {

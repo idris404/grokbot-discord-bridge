@@ -53,14 +53,25 @@ CI runs ESLint's `no-restricted-imports` rules on the domain and application lay
 
 ## 2. Configure the bridge
 
-Create `.env` and `bots.config.json` from the examples if you have no existing local configuration.
+For a local single-bot setup, create `.env` if you do not already have one:
 
 ```sh
 test -e .env || cp .env.example .env
+```
+
+Set `DISCORD_BOT_TOKEN`, `ROUTINE_WEBHOOK_URL`, `ROUTINE_WEBHOOK_SECRET`, and `MCP_BEARER_TOKEN`. Set both `DISCORD_GUILD_ID` and `DISCORD_CHANNEL_ID` for guild mentions, or `DISCORD_DM_USER_ID` to allow a DM user. The comma-separated plural forms `DISCORD_GUILD_IDS`, `DISCORD_CHANNEL_IDS`, and `DISCORD_DM_USER_IDS` take precedence over their singular forms. The channel list applies to each listed guild. Omitted allowlists deny access. Set `DISCORD_REPLY_MODE=thread` to opt into thread replies. The default is `inline`.
+
+The single bot is named `primary`. It sends the routine secret as a Bearer credential and uses the `message`, `history`, and `conversation` payload fields. `GROK_WEBHOOK_URL` and `GROK_WEBHOOK_TOKEN` are fallback aliases for the canonical webhook variables.
+
+### JSON configuration
+
+For custom webhook authentication, per-guild policies, multiple routines, or the supplied Docker Compose setup, copy the JSON example and fill in the values:
+
+```sh
 test -e bots.config.json || cp bots.config.example.json bots.config.json
 ```
 
-Keep these files local. Replace the sample IDs, endpoints, and secret placeholders.
+An existing `bots.config.json` or file selected by `BOTS_CONFIG_PATH` takes precedence over single-bot settings. A missing explicit path fails startup. The [multi-bot guide](docs/MULTI-BOT.md) shows channel and role routing.
 
 | Environment variable | Purpose |
 | --- | --- |
@@ -68,7 +79,7 @@ Keep these files local. Replace the sample IDs, endpoints, and secret placeholde
 | `DISCORD_BOT_TOKEN` | Bot token used for the Gateway, REST, and command registration. |
 | `BOTS_CONFIG_PATH` | Defaults to `bots.config.json`. Compose sets `/app/bots.config.json`. |
 | `SQLITE_PATH` | Defaults to `./data/bridge.sqlite`. Compose sets `/data/bridge.sqlite`. `:memory:` is disposable. |
-| `PRIMARY_WEBHOOK_TOKEN` | Example credential variable. Each routine selects its own `auth.tokenEnv` or `auth.secretEnv`. |
+| `ROUTINE_WEBHOOK_SECRET` | Outbound Bearer credential used by single-bot mode and the JSON example. JSON routines select their own `auth.tokenEnv` or `auth.secretEnv`. |
 | `MCP_HOST`, `MCP_PORT` | Default to `127.0.0.1` and `3030`. Compose binds to `0.0.0.0:3030` inside the container and publishes host loopback only. |
 | `MCP_BEARER_TOKEN` | Independent MCP secret of at least 32 characters. A locally generated hex string fits the accepted format. |
 | `MCP_ALLOWED_IPS` | Optional comma-separated exact TCP peer IPs. The bridge uses the socket address. Configure public client IP restrictions at the proxy when using a tunnel. |
@@ -78,18 +89,16 @@ Keep these files local. Replace the sample IDs, endpoints, and secret placeholde
 Use [the example bots config](bots.config.example.json) to set:
 
 - `allowlist.guilds` entries with `channelIds` and optional `roleIds`. A supplied role list requires a match. An empty role list denies all guild senders. Threads inherit their parent channel for the allowlist. Add the test account to `allowlist.dmUserIds` for direct and proactive DMs.
-- `routing.channels`, `routing.roles`, and `routing.defaultBotId`. For a new conversation, an explicit `/ask bot:<name>` wins, followed by channel, configured role, and default. An existing unambiguous thread can reuse its bot. Every route must reference a configured bot. Remove any unused example bot and its route entries.
+- `routing.channels`, `routing.roles`, and `routing.defaultBotId`. For a new conversation, an explicit `/ask bot:<name>` wins, followed by channel, configured role, and default. An existing unambiguous thread can reuse its bot. Every route must reference a configured bot.
 - `bots.<name>.webhook` with your routine URL, auth mode, payload field names, and optional timeout and retry overrides. Use the same `routineId` for bots that share an upstream routine. It defaults to the bot name.
 - `bots.<name>.replyMode` controls guild channel mentions. The default `"inline"` replies to the triggering message in the channel. Set `"thread"` to create or reuse a thread. Existing configs can omit this field.
 - `historyLimit` for the number of prior guild messages to include (default 10, range 0–99) and `userCooldownMs` for the dispatch cooldown (default 3000).
 
-The bridge registers `/ask`, `/remind`, `/new`, and `/status` at startup. To run registration on its own, export `DISCORD_APPLICATION_ID` and `DISCORD_BOT_TOKEN` in the shell and run:
+The bridge registers `/ask`, `/remind`, `/new`, and `/status` at startup. To run registration on its own, set `DISCORD_APPLICATION_ID` and `DISCORD_BOT_TOKEN` in the shell or local `.env`, then run:
 
 ```sh
 npm run register-commands
 ```
-
-To read them directly from your local `.env` instead, use `node --env-file=.env --import tsx src/main/register-commands.ts`.
 
 ## 3. Configure the Grok Bot routine webhook
 
@@ -176,11 +185,11 @@ replyToMessageId to reference the triggering Discord message.
 
 ## 4. Start the bridge and connect MCP
 
-For local development with Node, load the environment file explicitly:
+Start from the repository root. `npm start` reads `.env` when present. Exported environment variables take precedence.
 
 ```sh
 npm run build
-node --env-file=.env dist/main/run.js
+npm start
 ```
 
 Or use Docker Compose with its non-root Node 22 image and persistent `bridge-data` volume:
@@ -199,7 +208,7 @@ docker compose logs -f cloudflared-quick
 
 With a bridge running directly on the host instead of Compose, use `cloudflared tunnel --url http://localhost:3030`. For a stable hostname, configure a remotely managed Cloudflare Tunnel with origin `http://bridge:3030`, set `CLOUDFLARED_TUNNEL_TOKEN`, and use `docker compose --profile named-tunnel up -d --build`. Use one tunnel profile at a time. Stop the quick-tunnel stack with `docker compose --profile quick-tunnel down` to retain the data volume. [Cloudflare Quick Tunnels](https://developers.cloudflare.com/tunnel/get-started/quick-tunnels/)
 
-In a Grok Bot connector that supports custom request headers, select **Streamable HTTP**, set the URL to `https://<tunnel-host>/mcp`, and set `Authorization: Bearer <MCP_BEARER_TOKEN>`. The server uses stateless JSON-RPC POST. The connector must support that transport and bearer headers.
+In a Grok Bot connector that supports custom request headers, select **Streamable HTTP**, set the URL to `https://<tunnel-host>/mcp`, and set `Authorization: Bearer <MCP_BEARER_TOKEN>`. The server uses stateless JSON-RPC POST. The connector must support that transport and custom authorization headers. Clients can also send the raw token as `Authorization: <MCP_BEARER_TOKEN>`.
 
 | MCP tool | Inputs |
 | --- | --- |

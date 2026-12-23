@@ -6,6 +6,8 @@ import { RoutineWebhookGateway } from "../src/adapters/webhook/routine-webhook-g
 import type { AgentDispatchRequest } from "../src/application/index.js";
 
 const webhook = parseBotsConfig(example).bots.primary.webhook;
+if (webhook.auth.type !== "bearer") throw new Error("Expected Bearer auth in the bots example");
+const { tokenEnv } = webhook.auth;
 const credential = "synthetic-webhook-credential";
 const request: AgentDispatchRequest = {
   conversation: { key: "key", conversationId: "test-conversation-id", botId: "primary", userId: "user", target: { kind: "dm", channelId: "dm", userId: "user" } },
@@ -23,7 +25,7 @@ function setup(overrides: Partial<RoutineWebhookConfig> = {}) {
   const config = { ...webhook, ...overrides };
   const gateway = new RoutineWebhookGateway(
     { primary: { webhook: config } },
-    { PRIMARY_WEBHOOK_TOKEN: credential, KEY: credential },
+    { [tokenEnv]: credential, KEY: credential },
     { now: () => 0 },
     send,
     wait,

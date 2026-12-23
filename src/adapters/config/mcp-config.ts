@@ -1,5 +1,6 @@
 import { isIP } from "node:net";
 import { z } from "zod";
+import { ConfigurationError } from "./configuration-error.js";
 
 const commaList = z.string().transform((value) => value.split(",").map((entry) => entry.trim()));
 const origin = z.url({ protocol: /^https?$/ }).refine((value) => new URL(value).origin === value);
@@ -16,7 +17,7 @@ export function parseMcpEnv(env: Readonly<Record<string, string | undefined>>) {
   const result = schema.safeParse(env);
   if (!result.success) {
     const names = new Set(result.error.issues.map(({ path }) => path[0]));
-    throw new Error(`Invalid MCP environment (${[...names].join(", ")})`);
+    throw new ConfigurationError(`Invalid MCP environment (${[...names].join(", ")})`);
   }
   return result.data;
 }

@@ -1,5 +1,9 @@
 import { readFile } from "node:fs/promises";
+import { resolve } from "node:path";
 import { z } from "zod";
+import { ConfigurationError } from "./configuration-error.js";
+
+type Environment = Readonly<Record<string, string | undefined>>;
 
 export const discordIdSchema = z.string().regex(/^\d{17,20}$/);
 const botId = z.string().regex(/^[a-z][a-z0-9-]{0,63}$/);
@@ -17,12 +21,14 @@ const reservedHeaders = new Set([
 const headerName = z.string().regex(/^[!#$%&'*+.^_`|~0-9a-z-]+$/i)
   .refine((value) => !reservedHeaders.has(value.toLowerCase()));
 
+const webhookUrl = z.url({ protocol: /^https?$/ }).refine((value) => {
+  const url = new URL(value);
+  const loopback = ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname);
+  return !url.username && !url.password && !url.hash && (url.protocol === "https:" || loopback);
+});
+
 const webhookSchema = z.strictObject({
-  url: z.url({ protocol: /^https?$/ }).refine((value) => {
-    const url = new URL(value);
-    const loopback = ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname);
-    return !url.username && !url.password && !url.hash && (url.protocol === "https:" || loopback);
-  }),
+  url: webhookUrl,
   auth: z.discriminatedUnion("type", [
     z.strictObject({ type: z.literal("none") }),
     z.strictObject({ type: z.literal("bearer"), tokenEnv: secretEnv }),
@@ -44,6 +50,8 @@ const webhookSchema = z.strictObject({
 
 export type RoutineWebhookConfig = z.infer<typeof webhookSchema>;
 
+const replyMode = z.enum(["inline", "thread"]).default("inline");
+
 const botsSchema = z.strictObject({
   allowlist: z.strictObject({
     dmUserIds: z.array(discordIdSchema),
@@ -57,7 +65,7 @@ const botsSchema = z.strictObject({
   }),
   userCooldownMs: z.number().int().min(0).max(3_600_000).default(3_000),
   bots: z.record(botId, z.strictObject({
-    replyMode: z.enum(["inline", "thread"]).default("inline"),
+    replyMode,
     routineId: z.string().min(1).max(128).optional(),
     webhook: webhookSchema,
   })),
@@ -75,14 +83,59 @@ const envSchema = z.object({
   BOTS_CONFIG_PATH: z.string().trim().min(1).default("bots.config.json"),
 });
 
+const optionalIdList = z.string().transform((value) => value.split(",").map((id) => id.trim()))
+  .pipe(z.array(discordIdSchema)).optional();
+
+const singleBotEnvSchema = z.object({
+  ROUTINE_WEBHOOK_URL: webhookUrl,
+  ROUTINE_WEBHOOK_SECRET: z.string().refine((value) => Boolean(value.trim()) && !value.startsWith("replace-with-")),
+  DISCORD_GUILD_IDS: optionalIdList,
+  DISCORD_CHANNEL_IDS: optionalIdList,
+  DISCORD_DM_USER_IDS: optionalIdList,
+  DISCORD_REPLY_MODE: replyMode,
+});
+
+function configFromEnv(env: Environment) {
+  const secretName = env.ROUTINE_WEBHOOK_SECRET === undefined && env.GROK_WEBHOOK_TOKEN !== undefined
+    ? "GROK_WEBHOOK_TOKEN"
+    : "ROUTINE_WEBHOOK_SECRET";
+  const values = validate(singleBotEnvSchema.safeParse({
+    ROUTINE_WEBHOOK_URL: env.ROUTINE_WEBHOOK_URL ?? env.GROK_WEBHOOK_URL,
+    ROUTINE_WEBHOOK_SECRET: env[secretName],
+    DISCORD_GUILD_IDS: env.DISCORD_GUILD_IDS ?? env.DISCORD_GUILD_ID,
+    DISCORD_CHANNEL_IDS: env.DISCORD_CHANNEL_IDS ?? env.DISCORD_CHANNEL_ID,
+    DISCORD_DM_USER_IDS: env.DISCORD_DM_USER_IDS ?? env.DISCORD_DM_USER_ID,
+    DISCORD_REPLY_MODE: env.DISCORD_REPLY_MODE,
+  }), "single-bot environment (bots.config.json is missing)");
+  return parseBotsConfig({
+    allowlist: {
+      dmUserIds: values.DISCORD_DM_USER_IDS ?? [],
+      guilds: Object.fromEntries((values.DISCORD_GUILD_IDS ?? []).map((id) => [
+        id, { channelIds: values.DISCORD_CHANNEL_IDS ?? [] },
+      ])),
+    },
+    routing: { channels: {}, roles: {}, defaultBotId: "primary" },
+    bots: {
+      primary: {
+        replyMode: values.DISCORD_REPLY_MODE,
+        webhook: {
+          url: values.ROUTINE_WEBHOOK_URL,
+          auth: { type: "bearer", tokenEnv: secretName },
+          payload: { message: "message", context: "history", conversation: "conversation" },
+        },
+      },
+    },
+  });
+}
+
 function validate<T>(result: z.ZodSafeParseResult<T>, name: string): T {
   if (result.success) return result.data;
   const paths = result.error.issues.map(({ path }) => path[0]).filter((key) => key !== undefined);
   const fields = paths.length ? ` (${[...new Set(paths)].join(", ")})` : "";
-  throw new Error(`Invalid ${name}${fields}`);
+  throw new ConfigurationError(`Invalid ${name}${fields}`);
 }
 
-export function parseBridgeEnv(env: Readonly<Record<string, string | undefined>>) {
+export function parseBridgeEnv(env: Environment) {
   return validate(envSchema.safeParse(env), "bridge environment");
 }
 
@@ -90,12 +143,25 @@ export function parseBotsConfig(input: unknown) {
   return validate(botsSchema.safeParse(input), "bots configuration");
 }
 
-export async function loadBotsConfig(path: string) {
+export async function loadBotsConfig(path: string, fallbackEnv?: Environment) {
   let input: unknown;
   try {
     input = JSON.parse(await readFile(path, "utf8"));
-  } catch {
-    throw new Error("Could not read the bots configuration as JSON");
+  } catch (error) {
+    if (error instanceof Error && "code" in error && error.code === "ENOENT") {
+      if (fallbackEnv) return configFromEnv(fallbackEnv);
+      throw new ConfigurationError("Bots configuration file not found. Check BOTS_CONFIG_PATH.");
+    }
+    throw new ConfigurationError("Could not read the bots configuration as JSON");
   }
   return parseBotsConfig(input);
+}
+
+export async function loadBridgeConfig(env: Environment, directory?: string) {
+  const settings = parseBridgeEnv(env);
+  const config = await loadBotsConfig(
+    directory === undefined ? settings.BOTS_CONFIG_PATH : resolve(directory, settings.BOTS_CONFIG_PATH),
+    env.BOTS_CONFIG_PATH === undefined ? env : undefined,
+  );
+  return { settings, config };
 }

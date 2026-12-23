@@ -12,7 +12,6 @@ RUN npm run build && npm prune --omit=dev
 FROM node:24-bookworm-slim AS runtime
 
 ENV NODE_ENV=production \
-    BOTS_CONFIG_PATH=/app/bots.config.json \
     SQLITE_PATH=/data/bridge.sqlite \
     MCP_HOST=0.0.0.0 \
     MCP_PORT=3030

@@ -13,7 +13,8 @@
     "build": "tsc",
     "start": "node --env-file-if-exists=.env dist/main/run.js",
     "register-commands": "node --env-file-if-exists=.env --import tsx src/main/register-commands.ts",
-    "invite-url": "node --env-file-if-exists=.env --import tsx src/main/invite-url.ts"
+    "invite-url": "node --env-file-if-exists=.env --import tsx src/main/invite-url.ts",
+    "prepack": "npm run build"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
@@ -30,5 +31,11 @@
     "discord.js": "^14.28.1",
     "hono": "^5.0.5",
     "zod": "^4.6.7"
-  }
+  },
+  "bin": {
+    "grokbot-discord-bridge": "dist/main/cli.js"
+  },
+  "files": [
+    "dist"
+  ]
 }

@@ -1,4 +1,6 @@
 export const discordMessageLimit = 2_000;
+export const maxReplyMessages = 5;
+export const defaultReplyDelayMs = 600;
 const fence = "```";
 
 export function chunkMessage(content: string): string[] {

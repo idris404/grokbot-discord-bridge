@@ -53,7 +53,7 @@ export async function startBridge(env: Readonly<Record<string, string | undefine
       () => console.error("Discord Gateway operation failed"),
       {
         ask: new AskUseCase(handleInbound),
-        remind: new RemindUseCase(handleInbound, conversations, routing, gateway, config.allowlist, clock),
+        remind: new RemindUseCase(handleInbound, gateway, config.allowlist, clock),
         rotate,
         status: new StatusUseCase(conversations, routing, gateway, config.allowlist),
       },

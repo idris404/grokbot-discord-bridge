@@ -15,6 +15,7 @@ services:
       MCP_HOST: 0.0.0.0
       MCP_PORT: "3030"
       CLOUDFLARED_TUNNEL_TOKEN: ""
+      NGROK_AUTHTOKEN: ""
     ports:
       - "127.0.0.1:3030:3030"
     volumes:
@@ -27,6 +28,18 @@ services:
       start_period: 30s
       retries: 3
     restart: unless-stopped
+
+  # Set NGROK_AUTHTOKEN and NGROK_DOMAIN in .env to enable the static endpoint.
+  ngrok:
+    image: ngrok/ngrok:latest
+    profiles: [ngrok]
+    depends_on:
+      bridge:
+        condition: service_healthy
+    # The reserved .invalid hostname keeps a missing domain from selecting an automatic endpoint.
+    command: ["http", "--url=${NGROK_DOMAIN:-ngrok-domain-required.invalid}", "bridge:3030"]
+    environment:
+      - NGROK_AUTHTOKEN=${NGROK_AUTHTOKEN:-}
 
   cloudflared-quick:
     <<: *cloudflared

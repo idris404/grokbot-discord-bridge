@@ -45,6 +45,12 @@ Use [the example bots config](../bots.config.example.json) to set:
 - `historyLimit` for the number of prior guild messages to include (default 30, range 0–99) and `userCooldownMs` for the dispatch cooldown (default 3000).
 - `recapLimit` for the number of prior exchanges from the same conversation (default 10, range 0–99). Set it to `0` to stop collecting and sending recap. The environment-only equivalent is `RECAP_LIMIT`.
 
+#### Typing and automatic reactions
+
+The bridge refreshes typing every 8 seconds in the reply destination. Set `conversation.typingTimeoutSeconds` in JSON to bound the wait (default 120, integer 1–600). The bridge stops refreshing on successful `discord_reply`, failed routine dispatch, timeout or shutdown. Discord clears the last indicator on its own. Requests in one channel share a refresh timer. Include the message ID for precise matching. With only a conversation key, a reply acknowledges the oldest pending request in that conversation.
+
+Set `conversation.autoReactions` to `true` for 👀 on an admitted message and ✅ on its original Discord message after successful delivery within the timeout. The default is `false`. Slash commands receive no reactions and scheduled reminders start no typing loop. These signals are best effort and process-local. Missing permissions do not prevent delivery. Incoming reactions never trigger a routine.
+
 #### Guild replies without a mention
 
 In JSON, set `conversation.replyToBotTrigger` to `true` to accept direct Discord replies to this bridge's own messages. It defaults to `false`. The original must still be readable in the same channel and younger than `conversation.replyWindowMinutes` (default 30, integer 1–1440). Optional `conversation.replyChannelIds` restricts this trigger to listed channel IDs, using the parent for threads. Omit it for all otherwise allowed channels or use `[]` for none. This filter never grants access or limits explicit mentions. Environment-only setups keep the defaults.

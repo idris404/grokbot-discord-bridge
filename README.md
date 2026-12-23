@@ -38,7 +38,7 @@ Verify each step before continuing.
    Threads, Send Messages in Threads, Add Reactions, and Attach Files.
    Either of us can open it. Wait for me to authorize the install in my
    chosen server, then rerun init.
-   Keep routinePrompt. The mcpUrl field is only for remote HTTP setup.
+   Keep the v3 routinePrompt. The mcpUrl field is only for remote HTTP setup.
 
 3. Request a webhook-triggered routine owned by this Grok Bot using
    routinePrompt verbatim. Pause for my approval if prompted. Have me copy
@@ -84,7 +84,7 @@ server install authorization, approval cards, and the first DM to me.
 ## What it does
 
 - Routes Discord mentions, DMs, and slash commands to configured Grok Bot routines, with per-server, channel, role, and DM allowlists.
-- Supports inline replies and threads, conversation context, reminders, file uploads, and reactions.
+- Supports inline replies, threads, short message lists, typing, reminders, file uploads, and reactions.
 - Uses SQLite to retain conversation mappings and DM approvals across restarts.
 
 ## Go further

@@ -138,6 +138,7 @@ describe("init wizard", () => {
     expect(output).toContain(`client_id=${appId}`);
     expect(output).toContain("Message Content Intent");
     expect(output).not.toContain("voice");
+    expect(output).toContain("Discord routine prompt v3");
     expect(output).toContain("conversationKey = conversation.key");
     expect(output).toContain("Streamable HTTP");
     expect(output).toContain(`${publicUrl}/mcp`);
@@ -228,7 +229,14 @@ describe("non-interactive init", () => {
     if (result.status !== "configured") throw new Error("Expected configured init");
     expect(result.routinePrompt).toContain("durable memory");
     expect(result.routinePrompt).toContain("recap when present");
-    expect(result.routinePrompt).toContain("via discord_reply");
+    for (const instruction of [
+      "Discord routine prompt v3", "Only act when addressed", "message.authorName",
+      "message.referencedMessage", "via discord_reply", "conversation.target.replyToMessageId",
+      "1–3 short bubbles", "single content array", "discord_react", "discord_send", "reminder.dueAt",
+    ]) expect(result.routinePrompt).toContain(instruction);
+    for (const file of ["README.md", "GROKBOT-INSTALL.md"]) {
+      expect(await readFile(file, "utf8")).toContain("v3 routinePrompt");
+    }
     for (const file of ["docs/CONFIGURATION.md", "AGENT-SETUP.md"]) {
       expect(await readFile(file, "utf8")).toContain(`\`\`\`text\n${result.routinePrompt}\n\`\`\``);
     }

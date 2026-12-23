@@ -1,5 +1,7 @@
 # First end-to-end test on macOS
 
+> This test describes the original PR #3 integration. For the current payload and tool list, see [routine prompt v3](CONFIGURATION.md#routine-prompt-v3) and [manual setup](MANUAL-SETUP.md).
+
 PR #3 wires Discord Gateway, the routine webhook adapter, and the MCP HTTP server into one process. The live test needs an installed Discord bot, a routine webhook you provide, and an MCP client that can call the bridge with a Bearer header. The routine must call an MCP tool to send a Discord reply. The bridge checks the webhook's HTTP status and discards its response body.
 
 The built composition root has been exercised on loopback with a fake Discord Gateway, a local HTTP webhook receiver, and an MCP SDK client. Live Discord, Grok Bot, and Cloudflare were outside that test.

@@ -39,7 +39,7 @@ Verify each step before continuing.
    Threads, Send Messages in Threads, Add Reactions, and Attach Files.
    Either of us can open it. Wait for me to authorize the install in my
    chosen server, then rerun init.
-   Keep routinePrompt. The mcpUrl field is only for remote HTTP setup.
+   Keep the v3 routinePrompt. The mcpUrl field is only for remote HTTP setup.
 
 3. Request a webhook-triggered routine owned by this Grok Bot using
    routinePrompt verbatim. Pause for my approval if prompted. Have me copy
@@ -77,6 +77,8 @@ Verify each step before continuing.
 Report what you verified. Leave Discord sign-in, 2FA, captcha checks,
 server install authorization, approval cards, and the first DM to me.
 ```
+
+For an existing routine, copy [routine prompt v3](docs/CONFIGURATION.md#routine-prompt-v3) after upgrading the bridge and refreshing the connector's tool list. The prompt uses display names, quoted context, short message lists and optional reactions. Replies without a mention and automatic reactions stay off by default.
 
 Each stdio session starts a proxy that uses the daemon’s authenticated
 local HTTP endpoint. Only the daemon connects to Discord. A separate box

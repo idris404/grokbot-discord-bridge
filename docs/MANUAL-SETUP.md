@@ -130,6 +130,8 @@ In a Grok Bot connector that supports custom request headers, select **Streamabl
 | `discord_reply` | `channelId`, `content` (a string or [1–5 short messages](CONFIGURATION.md#multi-message-replies)), and at least one of `conversationKey`, `replyToMessageId`, or legacy `messageId`. Only the first message uses the optional reference. |
 | `discord_send` | Exactly one of `channelId` or `userId`, plus `content` and optional `conversationKey`. |
 | `discord_typing` | `channelId`, optional `conversationKey`. |
+| `discord_edit_message` | `channelId`, `messageId`, nonblank `content` up to 2,000 characters, optional `conversationKey`. Bot authorship required. |
+| `discord_delete_message` | `channelId`, `messageId`, optional `conversationKey`. Permanently removes one message authored by this bot. |
 | `discord_fetch_attachment` | `channelId`, `messageId`, `attachmentId`, optional `conversationKey`. Returns image content or UTF-8 text. |
 | `discord_history` | `channelId`, optional `limit` (1–100, default 10), optional `conversationKey`. |
 | `discord_react` | `channelId`, `messageId`, `emoji`, optional `conversationKey`. |

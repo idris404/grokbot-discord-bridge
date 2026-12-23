@@ -114,6 +114,23 @@ export class SendProactiveMessageUseCase {
   }
 }
 
+export class ManageOwnMessageUseCase {
+  constructor(private readonly chat: ChatPlatformPort, private readonly authorize: AuthorizeOutboundTarget) {}
+
+  async edit(input: OutboundTarget & { messageId: string; content: string }): Promise<void> {
+    if (!input.content.trim() || input.content.length > discordMessageLimit) {
+      throw new RangeError("An edit must contain text and fit in one Discord message");
+    }
+    const location = await this.authorize.execute(input);
+    await this.chat.editOwnMessage(location, input.messageId, input.content);
+  }
+
+  async delete(input: OutboundTarget & { messageId: string }): Promise<void> {
+    const location = await this.authorize.execute(input);
+    await this.chat.deleteOwnMessage(location, input.messageId);
+  }
+}
+
 export class FetchAttachmentUseCase {
   constructor(private readonly chat: ChatPlatformPort, private readonly authorize: AuthorizeOutboundTarget) {}
 

@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { InMemoryConversationRepository } from "../src/adapters/in-memory/conversation-repository.js";
 import {
-  AddReactionUseCase, AuthorizeOutboundTarget, FetchHistoryUseCase, OutboundAccessDeniedError,
+  AddReactionUseCase, AuthorizeOutboundTarget, FetchHistoryUseCase, ManageOwnMessageUseCase, OutboundAccessDeniedError,
   SendFileUseCase, SendProactiveMessageUseCase, SendReplyUseCase, TriggerTypingUseCase,
 } from "../src/application/index.js";
 import { maxOutboundFileBytes } from "../src/domain/index.js";
@@ -22,6 +22,12 @@ function setup() {
 }
 
 const operations = [
+  ["edit", (chat: FakeChatPlatform, auth: AuthorizeOutboundTarget, channelId: string) =>
+    new ManageOwnMessageUseCase(chat, auth).edit({ channelId, messageId: "m", content: "fixed" }),
+  { action: "edit", value: { messageId: "m", content: "fixed" } }],
+  ["delete", (chat: FakeChatPlatform, auth: AuthorizeOutboundTarget, channelId: string) =>
+    new ManageOwnMessageUseCase(chat, auth).delete({ channelId, messageId: "m" }),
+  { action: "delete", value: { messageId: "m" } }],
   ["reply", (chat: FakeChatPlatform, auth: AuthorizeOutboundTarget, channelId: string) =>
     new SendReplyUseCase(chat, auth).execute({ channelId, messageId: "m", content: "reply" }),
   { action: "send", value: { content: "reply", replyToMessageId: "m" } }],
@@ -195,4 +201,20 @@ describe("multi-message replies", () => {
       .rejects.toThrow("one Discord message");
     expect(chat.calls).toEqual([]);
   });
+});
+
+it("rechecks current roles for each edit and delete even with a valid conversation key", async () => {
+  const { chat, authorize, conversations } = setup();
+  const target = { kind: "guild", channelId: "channel", guildId: "guild" } as const;
+  await conversations.getOrCreate("key", async () => ({
+    key: "key", conversationId: "session", botId: "bot", userId: "user", target,
+  }));
+  const manage = new ManageOwnMessageUseCase(chat, authorize);
+  const input = { channelId: "channel", messageId: "m", conversationKey: "key" };
+  chat.memberRoles.set(JSON.stringify(["guild", "user"]), ["member"]);
+  await manage.edit({ ...input, content: "fixed" });
+  chat.memberRoles.clear();
+  await expect(manage.edit({ ...input, content: "again" })).rejects.toBeInstanceOf(OutboundAccessDeniedError);
+  await expect(manage.delete(input)).rejects.toBeInstanceOf(OutboundAccessDeniedError);
+  expect(chat.calls.filter(({ action }) => action === "edit" || action === "delete")).toHaveLength(1);
 });

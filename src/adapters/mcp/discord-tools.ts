@@ -2,14 +2,15 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { z } from "zod";
 import {
-  DmPairingError, OutboundAccessDeniedError, type AddReactionUseCase, type ApproveDmPairingUseCase,
+  DmPairingError, MessageOwnershipError, OutboundAccessDeniedError, type AddReactionUseCase, type ApproveDmPairingUseCase,
   type FetchAttachmentUseCase, type FetchHistoryUseCase, type SendFileUseCase, type SendProactiveMessageUseCase, type SendReplyUseCase,
-  type TriggerTypingUseCase,
+  type ManageOwnMessageUseCase, type TriggerTypingUseCase,
 } from "../../application/index.js";
 import { discordMessageLimit, maxOutboundFileBytes, maxReplyMessages } from "../../domain/index.js";
 import { discordIdSchema } from "../config/bridge-config.js";
 
 export interface DiscordToolUseCases {
+  ownMessage: ManageOwnMessageUseCase;
   reply: SendReplyUseCase;
   send: SendProactiveMessageUseCase;
   sendFile: SendFileUseCase;
@@ -62,6 +63,7 @@ async function call<T>(
     return { content: [{ type: "text", text: result === undefined ? "OK" : JSON.stringify(result) }] };
   } catch (error) {
     const text = error instanceof OutboundAccessDeniedError || error instanceof DmPairingError
+      || error instanceof MessageOwnershipError
       ? error.message
       : "Discord operation failed";
     return { isError: true, content: [{ type: "text", text }] };
@@ -79,6 +81,18 @@ export function createDiscordToolServer(useCases: DiscordToolUseCases): McpServe
     },
   }, ({ replyToMessageId, messageId, ...input }) => call(() =>
     useCases.reply.execute({ ...input, messageId: replyToMessageId ?? messageId })));
+
+  server.registerTool("discord_edit_message", {
+    description: "Correct one message authored by this Discord bot in an authorized destination.",
+    inputSchema: { ...target, messageId: discordIdSchema, content: content.max(discordMessageLimit) },
+    annotations: { destructiveHint: true },
+  }, (input) => call(() => useCases.ownMessage.edit(input)));
+
+  server.registerTool("discord_delete_message", {
+    description: "Permanently delete one message authored by this Discord bot, only on request or to remove its placeholder.",
+    inputSchema: { ...target, messageId: discordIdSchema },
+    annotations: { destructiveHint: true },
+  }, (input) => call(() => useCases.ownMessage.delete(input)));
 
   server.registerTool("discord_send", {
     description: "Send a proactive message to an allowed Discord channel or user DM",

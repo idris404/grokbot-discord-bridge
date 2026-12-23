@@ -133,36 +133,40 @@ describe("SQLite reminders and migrations", () => {
     const database = new DatabaseSync(":memory:");
     const original = setup(database);
     original.save(conversation);
-    database.exec("DROP TABLE conversation_exchanges; DROP TABLE reminders; ALTER TABLE conversations DROP COLUMN binding_mode; PRAGMA user_version = 1;");
+    database.exec("DROP TABLE dm_pairing_codes; DROP TABLE dm_allowlist; DROP TABLE conversation_exchanges; DROP TABLE reminders; ALTER TABLE conversations DROP COLUMN binding_mode; PRAGMA user_version = 1;");
     migrate(database);
-    expect(database.prepare("PRAGMA user_version").get()?.user_version).toBe(4);
+    expect(database.prepare("PRAGMA user_version").get()?.user_version).toBe(5);
     expect(await original.find(conversation.key)).toEqual(conversation);
     original.saveReminder(reminder);
     migrate(database);
     expect(original.listReminders(conversation.key)).toEqual([reminder]);
   });
 
-  it("initializes a fresh database through version 4 with routed bindings and recap storage", async () => {
+  it("initializes a fresh database through version 5 with routed bindings, recap storage, and DM pairing tables", async () => {
     const database = new DatabaseSync(":memory:");
     const repository = setup(database);
-    expect(database.prepare("PRAGMA user_version").get()?.user_version).toBe(4);
+    expect(database.prepare("PRAGMA user_version").get()?.user_version).toBe(5);
     expect(database.prepare("SELECT name FROM sqlite_master WHERE name = 'conversation_exchanges'").get()?.name)
       .toBe("conversation_exchanges");
+    expect(database.prepare("SELECT name FROM sqlite_master WHERE name = 'dm_pairing_codes'").get()?.name)
+      .toBe("dm_pairing_codes");
+    expect(database.prepare("SELECT name FROM sqlite_master WHERE name = 'dm_allowlist'").get()?.name)
+      .toBe("dm_allowlist");
     repository.save(conversation);
     expect(database.prepare("SELECT binding_mode FROM conversations").get()?.binding_mode).toBe("routed");
     expect(await repository.find(conversation.key)).toEqual(conversation);
     expect(repository.recordExchange(conversation, { id: "m1", authorId: "user", content: "first", createdAt: 1 }, 10)).toEqual([]);
   });
 
-  it("upgrades routing schema v3 to v4 without changing explicit bindings", async () => {
+  it("upgrades routing schema v3 through v5 without changing explicit bindings", async () => {
     const database = new DatabaseSync(":memory:");
     const repository = setup(database);
     const explicit = { ...conversation, bindingMode: "explicit" } as const;
     repository.save(explicit);
-    database.exec("DROP TABLE conversation_exchanges; PRAGMA user_version = 3;");
+    database.exec("DROP TABLE dm_pairing_codes; DROP TABLE dm_allowlist; DROP TABLE conversation_exchanges; PRAGMA user_version = 3;");
 
     migrate(database);
-    expect(database.prepare("PRAGMA user_version").get()?.user_version).toBe(4);
+    expect(database.prepare("PRAGMA user_version").get()?.user_version).toBe(5);
     expect(await repository.find(conversation.key)).toEqual(explicit);
     expect(repository.recordExchange(explicit, { id: "m1", authorId: "user", content: "first", createdAt: 1 }, 10)).toEqual([]);
   });
@@ -186,7 +190,7 @@ describe("SQLite reminders and migrations", () => {
     expect(database.isOpen).toBe(false);
   });
 
-  it("upgrades a version 2 file through v3 and v4 and preserves conversations, reminders and recap across reopens", async () => {
+  it("upgrades a version 2 file through v3, v4, and v5 and preserves conversations, reminders and recap across reopens", async () => {
     const directory = mkdtempSync(join(tmpdir(), "grokbot-sqlite-"));
     const path = join(directory, "data", "bridge.sqlite");
     try {
@@ -198,7 +202,7 @@ describe("SQLite reminders and migrations", () => {
         first.close();
       }
       const legacy = new DatabaseSync(path);
-      legacy.exec("DROP TABLE conversation_exchanges; ALTER TABLE conversations DROP COLUMN binding_mode; PRAGMA user_version = 2;");
+      legacy.exec("DROP TABLE dm_pairing_codes; DROP TABLE dm_allowlist; DROP TABLE conversation_exchanges; ALTER TABLE conversations DROP COLUMN binding_mode; PRAGMA user_version = 2;");
       legacy.close();
 
       const second = SqliteRepository.open(path);
@@ -207,25 +211,153 @@ describe("SQLite reminders and migrations", () => {
         expect(second.listReminders(conversation.key)).toEqual([reminder]);
         expect(second.recordExchange(conversation, { id: "m1", authorId: "user", content: "first", createdAt: 1 }, 10)).toEqual([]);
         second.markExchangeReplied("thread", "m1", 2);
+        const pairing = second.saveDmPairingCode("100000000000000088", 10, 610, () => "PAIR22");
+        expect(second.approveDmPairing(pairing.code, 20)).toEqual({
+          status: "approved", userId: "100000000000000088", approvedAt: 20,
+        });
       } finally {
         second.close();
       }
       const upgraded = new DatabaseSync(path);
       try {
-        expect(upgraded.prepare("PRAGMA user_version").get()?.user_version).toBe(4);
+        expect(upgraded.prepare("PRAGMA user_version").get()?.user_version).toBe(5);
         expect(upgraded.prepare("SELECT binding_mode FROM conversations").get()?.binding_mode).toBe("routed");
         expect(upgraded.prepare("SELECT name FROM sqlite_master WHERE name = 'conversation_exchanges'").get()?.name)
           .toBe("conversation_exchanges");
+        expect(upgraded.prepare("SELECT name FROM sqlite_master WHERE name = 'dm_pairing_codes'").get()?.name)
+          .toBe("dm_pairing_codes");
+        expect(upgraded.prepare("SELECT name FROM sqlite_master WHERE name = 'dm_allowlist'").get()?.name)
+          .toBe("dm_allowlist");
       } finally {
         upgraded.close();
       }
       const third = SqliteRepository.open(path);
       try {
+        expect(third.isDmUserAllowed("100000000000000088")).toBe(true);
         expect(third.recordExchange(conversation, { id: "m2", authorId: "user", content: "second", createdAt: 3 }, 10)).toEqual([
           { messageId: "m1", content: "first", createdAt: 1, replied: true, repliedAt: 2 },
         ]);
       } finally {
         third.close();
+      }
+    } finally {
+      rmSync(directory, { recursive: true, force: true });
+    }
+  });
+
+  it.each([2, 3, 4] as const)("upgrades a genuine schema v%i file to v5 cleanly without losing data", async (fromVersion) => {
+    const directory = mkdtempSync(join(tmpdir(), `grokbot-sqlite-v${fromVersion}-`));
+    const path = join(directory, "bridge.sqlite");
+    try {
+      const legacy = new DatabaseSync(path);
+      try {
+        legacy.exec(`
+          CREATE TABLE conversations (
+            conversation_key TEXT PRIMARY KEY NOT NULL,
+            conversation_id TEXT NOT NULL UNIQUE,
+            bot_id TEXT NOT NULL,
+            user_id TEXT NOT NULL,
+            channel_id TEXT NOT NULL,
+            kind TEXT NOT NULL CHECK (kind IN ('guild', 'dm')),
+            guild_id TEXT,
+            parent_channel_id TEXT,
+            history_since INTEGER,
+            UNIQUE (channel_id, user_id, bot_id),
+            CHECK (
+              (kind = 'dm' AND guild_id IS NULL AND parent_channel_id IS NULL) OR
+              (kind = 'guild' AND guild_id IS NOT NULL)
+            )
+          ) STRICT;
+          CREATE TABLE reminders (
+            id TEXT PRIMARY KEY NOT NULL,
+            routine_id TEXT NOT NULL,
+            user_id TEXT NOT NULL,
+            conversation_key TEXT NOT NULL REFERENCES conversations(conversation_key) ON DELETE CASCADE,
+            due_at INTEGER NOT NULL,
+            content TEXT NOT NULL
+          ) STRICT;
+          CREATE INDEX reminders_by_conversation_due ON reminders (conversation_key, due_at, id);
+        `);
+        if (fromVersion >= 3) {
+          legacy.exec(`
+            ALTER TABLE conversations ADD COLUMN binding_mode TEXT NOT NULL DEFAULT 'routed'
+              CHECK (binding_mode IN ('routed', 'explicit'));
+          `);
+          legacy.prepare(`
+            INSERT INTO conversations (conversation_key, conversation_id, bot_id, user_id, channel_id, kind, guild_id, parent_channel_id, binding_mode)
+            VALUES (?, ?, ?, ?, ?, 'guild', ?, ?, 'explicit')
+          `).run(conversation.key, conversation.conversationId, conversation.botId, conversation.userId, "thread", "guild", "channel");
+        } else {
+          legacy.prepare(`
+            INSERT INTO conversations (conversation_key, conversation_id, bot_id, user_id, channel_id, kind, guild_id, parent_channel_id)
+            VALUES (?, ?, ?, ?, ?, 'guild', ?, ?)
+          `).run(conversation.key, conversation.conversationId, conversation.botId, conversation.userId, "thread", "guild", "channel");
+        }
+        legacy.prepare(`
+          INSERT INTO reminders (id, routine_id, user_id, conversation_key, due_at, content)
+          VALUES (?, ?, ?, ?, ?, ?)
+        `).run(reminder.id, reminder.routineId, reminder.userId, reminder.conversationKey, reminder.dueAt, reminder.content);
+        if (fromVersion >= 4) {
+          legacy.exec(`
+            CREATE TABLE conversation_exchanges (
+              conversation_key TEXT NOT NULL REFERENCES conversations(conversation_key) ON DELETE CASCADE,
+              message_id TEXT NOT NULL,
+              content TEXT NOT NULL,
+              created_at INTEGER NOT NULL,
+              replied_at INTEGER,
+              PRIMARY KEY (conversation_key, message_id)
+            ) STRICT;
+            CREATE INDEX exchanges_by_conversation_time ON conversation_exchanges (conversation_key, created_at, message_id);
+          `);
+          legacy.prepare(`
+            INSERT INTO conversation_exchanges (conversation_key, message_id, content, created_at, replied_at)
+            VALUES (?, 'm1', 'stored exchange', 100, 150)
+          `).run(conversation.key);
+        }
+        legacy.exec(`PRAGMA user_version = ${fromVersion};`);
+      } finally {
+        legacy.close();
+      }
+
+      const upgraded = SqliteRepository.open(path);
+      try {
+        expect(await upgraded.find(conversation.key)).toEqual({
+          ...conversation,
+          ...(fromVersion >= 3 ? { bindingMode: "explicit" as const } : {}),
+        });
+        expect(upgraded.listReminders(conversation.key)).toEqual([reminder]);
+        if (fromVersion >= 4) {
+          expect(upgraded.recordExchange(conversation, { id: "m2", authorId: "user", content: "next", createdAt: 200 }, 10)).toEqual([
+            { messageId: "m1", content: "stored exchange", createdAt: 100, replied: true, repliedAt: 150 },
+          ]);
+        }
+        const issued = upgraded.saveDmPairingCode("100000000000000077", 1_000, 601_000, () => "UPGR55");
+        const pending = upgraded.findPendingDmPairing("100000000000000077");
+        expect(pending).toEqual({
+          codeHash: issued.codeHash,
+          userId: issued.userId,
+          createdAt: issued.createdAt,
+          expiresAt: issued.expiresAt,
+        });
+        expect(pending && "code" in pending).toBe(false);
+        expect(upgraded.approveDmPairing("upgr55", 2_000)).toEqual({
+          status: "approved", userId: "100000000000000077", approvedAt: 2_000,
+        });
+        expect(upgraded.isDmUserAllowed("100000000000000077")).toBe(true);
+        expect(upgraded.findPendingDmPairing("100000000000000077")).toBeUndefined();
+      } finally {
+        upgraded.close();
+      }
+
+      const checkDb = new DatabaseSync(path);
+      try {
+        expect(checkDb.prepare("PRAGMA user_version").get()?.user_version).toBe(5);
+        migrate(checkDb);
+        expect(checkDb.prepare("PRAGMA user_version").get()?.user_version).toBe(5);
+        expect(checkDb.prepare("SELECT user_id FROM dm_allowlist WHERE user_id = ?").get("100000000000000077")?.user_id)
+          .toBe("100000000000000077");
+      } finally {
+        checkDb.close();
       }
     } finally {
       rmSync(directory, { recursive: true, force: true });

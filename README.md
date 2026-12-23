@@ -39,10 +39,10 @@ CI runs ESLint's `no-restricted-imports` rules on the domain and application lay
 
 ### What the bridge supports
 
-- Guild mentions collect recent context, show typing, and reply in the same channel by default. Mentions in existing threads stay in those threads. Allowlisted DM users can write directly without a mention.
+- Guild mentions collect recent context, show typing, and reply in the same channel by default. Mentions in existing threads stay in those threads. Allowlisted DM users can write directly without a mention, and unapproved DM senders receive a rate-limited 10-minute pairing code that the bridge owner can approve via MCP.
 - `/ask` submits prompts, `/remind` records and hands off a reminder request, `/new` rotates the upstream conversation ID, and `/status` shows local readiness, route, conversation ID, and remaining attempt budgets.
-- SQLite keeps conversation mappings and reminder metadata across restarts. `/new` keeps the Discord destination and MCP key stable while subsequent prompts omit history from before the reset.
-- The routine can reply, send a proactive DM or channel message, fetch history, show typing, react, or upload a file through MCP.
+- SQLite keeps conversation mappings, reminder metadata, pending DM pairing codes, and approved DM users across restarts. `/new` keeps the Discord destination and MCP key stable while subsequent prompts omit history from before the reset.
+- The routine can reply, send a proactive DM or channel message, fetch history, show typing, react, upload a file, or approve a DM pairing code through MCP.
 
 ## Setup wizard and diagnostics
 
@@ -321,8 +321,13 @@ In a Grok Bot connector that supports custom request headers, select **Streamabl
 | `discord_history` | `channelId`, optional `limit` (1–100, default 10), optional `conversationKey`. |
 | `discord_react` | `channelId`, `messageId`, `emoji`, optional `conversationKey`. |
 | `discord_send_file` | Exactly one of `channelId` or `userId`, plus `filename`, padded standard `base64`, optional `caption` (up to 2,000 characters), and optional `conversationKey`. |
+| `discord_approve_pairing` | `code` (6-character pairing code shown to an unapproved DM sender). Consumes the unexpired code and adds the user to the SQLite DM allowlist. |
 
-For role-restricted guilds, pass the matching conversation key for every tool so the bridge can recheck the user's current roles. Set `userId` only for an allowlisted DM recipient.
+For role-restricted guilds, pass the matching conversation key for every tool so the bridge can recheck the user's current roles. Set `userId` only for an allowlisted or paired DM recipient.
+
+### DM pairing
+
+Static DM allowlists (`DISCORD_DM_USER_ID`, `DISCORD_DM_USER_IDS`, and `allowlist.dmUserIds`) continue to grant immediate DM access. When an unlisted Discord user sends a DM to the bot, the bridge does not call the routine webhook; instead, it replies with a single-use 6-character pairing code valid for 10 minutes (rate-limited to one prompt per minute and five per rolling hour per user, 30 globally per hour). After the sender shares that code with the bridge owner, calling `discord_approve_pairing` with `code` records the user in SQLite (`dm_allowlist`, schema v5) so future DMs, slash commands in DMs, and outbound DM tools stay authorized across restarts. DMs use `routing.defaultBotId` (`primary` in single-bot mode) unless `/ask bot:<name>` selects a specific bot.
 
 ## Limits and caveats
 

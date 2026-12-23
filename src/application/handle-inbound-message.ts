@@ -7,8 +7,12 @@ import {
   type InboundMessage,
   type Reminder,
 } from "../domain/index.js";
+import type { ChallengeDmPairingUseCase } from "./dm-pairing.js";
 import { MultiBotRoutingUseCase, RoutineRateLimitError } from "./route-routine.js";
 import type { AgentGatewayPort, ChatPlatformPort, ClockPort, ConversationRepositoryPort } from "./ports.js";
+
+export type InboundCommandResult = "ignored" | "dispatched" | "rate-limited";
+export type InboundMessageResult = InboundCommandResult | "pairing-sent" | "pairing-rate-limited";
 
 export class HandleInboundMessageUseCase {
   constructor(
@@ -23,13 +27,25 @@ export class HandleInboundMessageUseCase {
     },
     private readonly routing: MultiBotRoutingUseCase,
     private readonly newConversationId: () => string,
+    private readonly dmPairing?: Pick<ChallengeDmPairingUseCase, "execute">,
   ) {}
 
-  execute(message: InboundMessage, explicitBotId?: string) {
+  async execute(message: InboundMessage, explicitBotId?: string): Promise<InboundMessageResult> {
+    if (!message.fromBot && message.location.kind === "dm" && message.location.userId === message.authorId) {
+      if (!isAllowed(this.settings.allowlist, message.location, message.roleIds, this.conversations)) {
+        if (!this.dmPairing) return "ignored";
+        const outcome = await this.dmPairing.execute(message.location);
+        if (outcome !== "already-allowed") return outcome;
+      }
+    }
     return this.dispatch(message, "message", explicitBotId);
   }
 
-  executeCommand(message: InboundMessage, explicitBotId?: string, reminder?: (botId: string) => Omit<Reminder, "conversationKey"> | undefined) {
+  executeCommand(
+    message: InboundMessage,
+    explicitBotId?: string,
+    reminder?: (botId: string) => Omit<Reminder, "conversationKey"> | undefined,
+  ): Promise<InboundCommandResult> {
     return this.dispatch(message, "command", explicitBotId, reminder);
   }
 
@@ -38,11 +54,11 @@ export class HandleInboundMessageUseCase {
     source: "message" | "command",
     explicitBotId?: string,
     makeReminder?: (botId: string) => Omit<Reminder, "conversationKey"> | undefined,
-  ): Promise<"ignored" | "dispatched" | "rate-limited"> {
+  ): Promise<InboundCommandResult> {
     const { location, roleIds } = message;
     if (message.fromBot || (source === "message" && location.kind === "guild" && !message.mentionsBot)) return "ignored";
     if (location.kind === "dm" && location.userId !== message.authorId) return "ignored";
-    if (!isAllowed(this.settings.allowlist, location, roleIds)) return "ignored";
+    if (!isAllowed(this.settings.allowlist, location, roleIds, this.conversations)) return "ignored";
 
     const candidates = await this.conversations.listByTarget(location.channelId, message.authorId);
     const selection = this.routing.select(message, candidates, explicitBotId);
@@ -79,7 +95,7 @@ export class HandleInboundMessageUseCase {
       userId: message.authorId,
       target: startThread ? await this.chat.getOrCreateThread(message, source) : location,
     }));
-    if (!isAllowed(this.settings.allowlist, stored.target, roleIds)) return "ignored";
+    if (!isAllowed(this.settings.allowlist, stored.target, roleIds, this.conversations)) return "ignored";
     if (startThread && staleBinding) {
       await this.conversations.bind(staleBinding.key, botId, false, this.newConversationId);
     }

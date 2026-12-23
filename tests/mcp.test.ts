@@ -7,10 +7,10 @@ import { parseMcpEnv } from "../src/adapters/config/mcp-config.js";
 import { InMemoryConversationRepository } from "../src/adapters/in-memory/conversation-repository.js";
 import { createMcpApp } from "../src/adapters/mcp/http-server.js";
 import {
-  AddReactionUseCase, AuthorizeOutboundTarget, FetchHistoryUseCase,
-  SendFileUseCase, SendProactiveMessageUseCase, SendReplyUseCase, TriggerTypingUseCase,
+  AddReactionUseCase, ApproveDmPairingUseCase, AuthorizeOutboundTarget, dmPairingApprovalLockedMessage,
+  FetchHistoryUseCase, SendFileUseCase, SendProactiveMessageUseCase, SendReplyUseCase, TriggerTypingUseCase,
 } from "../src/application/index.js";
-import { maxOutboundFileBytes } from "../src/domain/index.js";
+import { dmPairingApprovalMaxFailures, maxOutboundFileBytes } from "../src/domain/index.js";
 import { FakeChatPlatform } from "./fakes/chat-platform.js";
 
 const token = "synthetic-mcp-test-token-for-local-tests";
@@ -20,6 +20,8 @@ const blockedId = "100000000000000003";
 const userId = "100000000000000004";
 
 function setup(allowedIps?: readonly string[]) {
+  let now = 1_000;
+  const clock = { now: () => now };
   const chat = new FakeChatPlatform();
   chat.locations.set(channelId, { kind: "dm", channelId, userId });
   chat.dmChannels.set(userId, { kind: "dm", channelId, userId });
@@ -33,8 +35,9 @@ function setup(allowedIps?: readonly string[]) {
     history: new FetchHistoryUseCase(chat, access),
     typing: new TriggerTypingUseCase(chat, access),
     react: new AddReactionUseCase(chat, access),
+    approvePairing: new ApproveDmPairingUseCase(conversations, clock),
   });
-  return { app, chat, conversations };
+  return { app, chat, conversations, setNow: (value: number) => { now = value; } };
 }
 
 async function serveLocally(app: ReturnType<typeof setup>["app"], test: (url: URL) => Promise<void>) {
@@ -119,7 +122,8 @@ it("executes all Discord tools over MCP Streamable HTTP against fake ports", asy
       await client.connect(transport);
       const catalog = await client.listTools();
       expect(catalog.tools.map(({ name }) => name).sort()).toEqual([
-        "discord_history", "discord_react", "discord_reply", "discord_send", "discord_send_file", "discord_typing",
+        "discord_approve_pairing", "discord_history", "discord_react", "discord_reply",
+        "discord_send", "discord_send_file", "discord_typing",
       ]);
       for (const [name, args] of [
         ["discord_reply", { messageId, content: "reply" }],
@@ -235,6 +239,130 @@ it("accepts an 8 MiB file through MCP HTTP and rejects a decoded payload one byt
       expect(uploads).toHaveLength(1);
       const upload = uploads[0].value as { file: { bytes: Uint8Array } };
       expect(upload.file.bytes.byteLength).toBe(maxOutboundFileBytes);
+    } finally {
+      await client.close();
+    }
+  });
+});
+
+it("approves a valid DM pairing code over MCP and enables DM delivery while rejecting invalid or expired codes", async () => {
+  const { app, chat, conversations, setNow } = setup();
+  const pairedUserId = "100000000000000009";
+  const pairedChannelId = "100000000000000010";
+  chat.locations.set(pairedChannelId, { kind: "dm", channelId: pairedChannelId, userId: pairedUserId });
+  chat.dmChannels.set(pairedUserId, { kind: "dm", channelId: pairedChannelId, userId: pairedUserId });
+  conversations.saveDmPairingCode(pairedUserId, 1_000, 601_000, () => "AB23CD");
+  conversations.saveDmPairingCode("100000000000000011", 500, 900, () => "EXPIRE");
+
+  await serveLocally(app, async (url) => {
+    const client = new Client({ name: "test-client", version: "1.0.0" });
+    try {
+      await client.connect(new StreamableHTTPClientTransport(url, {
+        requestInit: { headers: { authorization: `Bearer ${token}` } },
+      }));
+      const before = await client.callTool({
+        name: "discord_send", arguments: { userId: pairedUserId, content: "before approval" },
+      });
+      expect(before.isError).toBe(true);
+      const beforeFile = await client.callTool({
+        name: "discord_send_file", arguments: { userId: pairedUserId, filename: "note.txt", base64: "AP8=" },
+      });
+      expect(beforeFile.isError).toBe(true);
+
+      await conversations.getOrCreate("unpaired-dm-key", async () => ({
+        key: "unpaired-dm-key",
+        conversationId: "unpaired-conv",
+        botId: "test-bot",
+        userId: pairedUserId,
+        target: { kind: "dm", channelId: pairedChannelId, userId: pairedUserId },
+      }));
+      const beforeReply = await client.callTool({
+        name: "discord_reply",
+        arguments: { channelId: pairedChannelId, conversationKey: "unpaired-dm-key", content: "blocked reply" },
+      });
+      expect(beforeReply.isError).toBe(true);
+
+      const unauthenticatedCall = await fetch(url, {
+        method: "POST",
+        headers: {
+          accept: "application/json, text/event-stream",
+          "content-type": "application/json",
+          authorization: "Bearer wrong-token",
+        },
+        body: JSON.stringify({
+          jsonrpc: "2.0",
+          id: 99,
+          method: "tools/call",
+          params: { name: "discord_approve_pairing", arguments: { code: "AB23CD" } },
+        }),
+      });
+      expect(unauthenticatedCall.status).toBe(401);
+      expect(conversations.isDmUserAllowed(pairedUserId)).toBe(false);
+
+      setNow(2_000);
+      const expired = await client.callTool({ name: "discord_approve_pairing", arguments: { code: "EXPIRE" } });
+      expect(expired).toMatchObject({ isError: true, content: [{ type: "text", text: "DM pairing code has expired" }] });
+
+      const invalid = await client.callTool({ name: "discord_approve_pairing", arguments: { code: "ZZZZZZ" } });
+      expect(invalid).toMatchObject({ isError: true, content: [{ type: "text", text: "Invalid DM pairing code" }] });
+
+      const approved = await client.callTool({ name: "discord_approve_pairing", arguments: { code: "ab23cd" } });
+      expect(approved.isError).toBeUndefined();
+      expect(approved.content).toEqual([{ type: "text", text: JSON.stringify({ userId: pairedUserId, approvedAt: 2_000 }) }]);
+
+      const reused = await client.callTool({ name: "discord_approve_pairing", arguments: { code: "AB23CD" } });
+      expect(reused).toMatchObject({ isError: true, content: [{ type: "text", text: "Invalid DM pairing code" }] });
+
+      const after = await client.callTool({
+        name: "discord_send", arguments: { userId: pairedUserId, content: "welcome" },
+      });
+      expect(after.isError).toBeUndefined();
+      const afterFile = await client.callTool({
+        name: "discord_send_file", arguments: { userId: pairedUserId, filename: "note.txt", base64: "AP8=" },
+      });
+      expect(afterFile.isError).toBeUndefined();
+      const afterReply = await client.callTool({
+        name: "discord_reply",
+        arguments: { channelId: pairedChannelId, conversationKey: "unpaired-dm-key", content: "allowed reply" },
+      });
+      expect(afterReply.isError).toBeUndefined();
+      const staticUser = await client.callTool({
+        name: "discord_send", arguments: { userId, content: "still allowed" },
+      });
+      expect(staticUser.isError).toBeUndefined();
+    } finally {
+      await client.close();
+    }
+  });
+});
+
+it("locks out discord_approve_pairing over MCP after repeated failed guesses even if a valid code follows", async () => {
+  const { app, conversations } = setup();
+  const targetUserId = "100000000000000019";
+  conversations.saveDmPairingCode(targetUserId, 1_000, 601_000, () => "SAFE77");
+
+  await serveLocally(app, async (url) => {
+    const client = new Client({ name: "test-client", version: "1.0.0" });
+    try {
+      await client.connect(new StreamableHTTPClientTransport(url, {
+        requestInit: { headers: { authorization: `Bearer ${token}` } },
+      }));
+      for (let attempt = 0; attempt < dmPairingApprovalMaxFailures; attempt++) {
+        const failed = await client.callTool({
+          name: "discord_approve_pairing",
+          arguments: { code: `WRNG2${attempt + 2}` },
+        });
+        expect(failed).toMatchObject({ isError: true, content: [{ type: "text", text: "Invalid DM pairing code" }] });
+      }
+      const blockedValid = await client.callTool({
+        name: "discord_approve_pairing",
+        arguments: { code: "SAFE77" },
+      });
+      expect(blockedValid).toMatchObject({
+        isError: true,
+        content: [{ type: "text", text: dmPairingApprovalLockedMessage }],
+      });
+      expect(conversations.isDmUserAllowed(targetUserId)).toBe(false);
     } finally {
       await client.close();
     }

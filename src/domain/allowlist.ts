@@ -8,12 +8,25 @@ export interface Allowlist {
   }>>;
 }
 
+export interface DmAllowlistReader {
+  isDmUserAllowed?(userId: string): boolean;
+}
+
+export function isDmUserAllowed(
+  allowlist: Allowlist,
+  userId: string,
+  pairedDmUsers?: DmAllowlistReader,
+): boolean {
+  return allowlist.dmUserIds.includes(userId) || Boolean(pairedDmUsers?.isDmUserAllowed?.(userId));
+}
+
 export function isAllowed(
   allowlist: Allowlist,
   location: ChatLocation,
   roleIds: readonly string[],
+  pairedDmUsers?: DmAllowlistReader,
 ): boolean {
-  if (location.kind === "dm") return allowlist.dmUserIds.includes(location.userId);
+  if (location.kind === "dm") return isDmUserAllowed(allowlist, location.userId, pairedDmUsers);
 
   if (!Object.hasOwn(allowlist.guilds, location.guildId)) return false;
   const { channelIds, roleIds: allowedRoleIds } = allowlist.guilds[location.guildId];

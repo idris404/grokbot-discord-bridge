@@ -57,7 +57,7 @@ Enter the Grok Bot routine webhook URL and secret if they are ready, or skip tho
 
 ### Local zero-JSON setup
 
-The required values are `DISCORD_BOT_TOKEN`, `ROUTINE_WEBHOOK_URL`, `ROUTINE_WEBHOOK_SECRET`, and `MCP_BEARER_TOKEN`. Guild tests need both `DISCORD_GUILD_ID` and `DISCORD_CHANNEL_ID`. Allowlist a DM user with `DISCORD_DM_USER_ID` if needed. The default `DISCORD_REPLY_MODE=inline` replies to the triggering message in the same guild channel. Set it to `thread` to opt into thread replies.
+The required values are `DISCORD_BOT_TOKEN`, `ROUTINE_WEBHOOK_URL`, `ROUTINE_WEBHOOK_SECRET`, and `MCP_BEARER_TOKEN`. Guild tests need both `DISCORD_GUILD_ID` and `DISCORD_CHANNEL_ID`. Pre-allowlist a DM user with `DISCORD_DM_USER_ID` if needed, or pair a DM account later with `discord_approve_pairing`. The default `DISCORD_REPLY_MODE=inline` replies to the triggering message in the same guild channel. Set it to `thread` to opt into thread replies.
 
 An existing `bots.config.json` or file selected with `BOTS_CONFIG_PATH` takes precedence. An explicitly configured missing file blocks startup. Use the existing JSON configuration or choose a separate clean setup directory for zero-JSON mode.
 
@@ -143,7 +143,7 @@ With the bridge and tunnel running, use the command for the chosen setup:
 
 For the first two commands, set `PUBLIC_BASE_URL` in `.env` or pass `--public-url 'https://<public-domain>'`. Replace the placeholder with your tunnel's actual HTTPS origin. Resolve required failures before the first live test. Verify Discord membership and channel permissions, local and public `/healthz` returning 200, and unauthenticated public `/mcp` returning 401. Doctor uses a HEAD request to the routine webhook. It checks reachability without launching the routine. A HEAD warning may reflect a webhook that only accepts POST.
 
-Once the user approves the live test, have them post `@<bot> Reply with “smoke test OK”` in the allowlisted channel using a real Discord mention. Confirm the routine was triggered and the bot replied inline or in a thread, according to the configured mode. A green diagnostic checklist and a live reply are separate verification results.
+Once the user approves the live test, have them post `@<bot> Reply with “smoke test OK”` in the allowlisted channel using a real Discord mention, or DM the bot to receive a 10-minute 6-character pairing code, confirm the intended account, approve that code via `discord_approve_pairing`, and send a second DM. Confirm the routine was triggered and the bot replied inline, in a thread, or in the paired DM according to the configured mode. A green diagnostic checklist and a live reply are separate verification results.
 
 ## Troubleshooting
 

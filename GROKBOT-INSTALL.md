@@ -39,7 +39,7 @@ Verify each step before continuing.
    Threads, Send Messages in Threads, Add Reactions, and Attach Files.
    Either of us can open it. Wait for me to authorize the install in my
    chosen server, then rerun init.
-   Keep the routinePrompt and connector details from the JSON result.
+   Keep routinePrompt. The mcpUrl field is only for remote HTTP setup.
 
 3. Request a webhook-triggered routine owned by this Grok Bot using
    routinePrompt verbatim. Pause for my approval if prompted. Have me copy
@@ -47,25 +47,41 @@ Verify each step before continuing.
    ROUTINE_WEBHOOK_URL and ROUTINE_WEBHOOK_SECRET settings. Never read or
    print secrets, dump .env, or send a test POST.
 
-4. Ask me to choose local ngrok or paid Railway. For ngrok, have me set
-   NGROK_AUTHTOKEN and NGROK_DOMAIN privately, then start the bridge and
-   run npm run tunnel:ngrok. For Railway, follow docs/DEPLOY.md, get approval
-   before provisioning, and have me enter credentials in service variables.
-   Set PUBLIC_BASE_URL to the HTTPS origin or give doctor --public-url.
+4. Default to stdio when your box can run Node on the bridge host.
+   Check node dist/main/cli.js --help lists mcp-stdio. Keep one daemon
+   running with npm run up. Verify http://127.0.0.1:3030/healthz from
+   the box, adjusting for MCP_PORT. No tunnel or public URL is needed.
 
-5. Request a Streamable HTTP MCP connector at the public origin plus /mcp.
-   Pause for my approval if prompted. Have me enter MCP_BEARER_TOKEN
-   directly in the Authorization header, either raw or prefixed with Bearer.
+5. Add a stdio MCP connector using the actual absolute checkout path:
+   command "node", args ["<absolute path>/dist/main/cli.js", "mcp-stdio"],
+   execution_target "box". Run from the bridge directory so the proxy
+   loads .env. If the working directory differs, prepend the argument
+   "--env-file=<absolute path>/.env" before the script path. Never put
+   token values in arguments. Pause for my approval if prompted.
+
+   If the box cannot reach the local daemon or I need separate 24/7
+   hosting, ask before exposing HTTPS or provisioning a paid service.
+   Use ngrok or Tailscale Funnel (docs/TUNNELS.md) with the running
+   bridge, or Railway (docs/DEPLOY.md). Use Streamable HTTP at the
+   public origin plus /mcp. Have me enter MCP_BEARER_TOKEN privately
+   in Authorization, raw or prefixed with Bearer. Set PUBLIC_BASE_URL
+   for doctor only on this path.
 
 6. Run node dist/main/cli.js doctor on the bridge host or inside the hosted
-   service. Resolve failures. Have me DM the bot and privately confirm the
-   pairing code and account. Use discord_approve_pairing only for that code,
+   service. Resolve failures and verify the saved connector lists discord_reply.
+   Have me DM the bot and privately confirm the pairing code and account.
+   Use discord_approve_pairing only for that code,
    then have me send a second DM to verify delivery. If pairing is unavailable,
    test with an allowlisted server mention.
 
 Report what you verified. Leave Discord sign-in, 2FA, captcha checks,
 server install authorization, approval cards, and the first DM to me.
 ```
+
+Each stdio session starts a proxy that uses the daemon’s authenticated
+local HTTP endpoint. Only the daemon connects to Discord. A separate box
+probe reached local health from a chat and a scheduled routine. This checks
+reachability only. Repository CI does not run a live Grok Bot connector.
 
 The browser-driven setup is still awaiting end-to-end verification. Discord
 may show anti-bot checks. [Manual setup](docs/MANUAL-SETUP.md) is available

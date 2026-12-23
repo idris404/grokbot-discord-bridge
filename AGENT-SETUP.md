@@ -12,14 +12,14 @@ Paste this guide into Grok Bot, Claude Code, Codex, Cursor, or another assistant
 
 ## Step 1 — Detect the environment and choose a path
 
-Work from a checkout of this repository. Check `node --version` and `npm --version` for local setup, or `docker compose version` and `docker info` for Docker. Check tunnel CLI availability with `command -v ngrok` and `command -v tailscale`. Ask the user which available tunnel they want to use.
+Work from a checkout of this repository. Check `node --version` and `npm --version` for local setup, or `docker compose version` and `docker info` for Docker. Default to stdio if the Grok Bot box can run Node and reach the daemon on loopback.
 
 | Path | Requirements |
 | --- | --- |
-| Local single bot | Node 24 or later, npm, and ngrok or Tailscale for a public endpoint. A new single-bot setup can use `.env` alone. |
-| Docker Compose | A running Docker daemon, Compose, `.env`, and the mounted `bots.config.json`. Use the ngrok profile for a containerized tunnel or run Tailscale Funnel on the host. |
+| Local single bot | Node 24 or later and npm. A new single-bot setup can use `.env` alone. |
+| Docker Compose | A running Docker daemon, Compose, `.env`, and the mounted `bots.config.json`. For stdio, build the CLI on the host with Node 24+ and npm. |
 
-Verify the chosen runtime works and confirm how the user will run their tunnel. If their setup tools are missing, have them install the chosen runtime or tunnel client before using it. [ngrok agent setup](https://ngrok.com/docs/share-localhost/quickstart), [Tailscale installation](https://tailscale.com/download)
+Only check tunnel prerequisites for remote HTTP. If their setup tools are missing, have them install the chosen runtime or tunnel client before using it. [ngrok agent setup](https://ngrok.com/docs/share-localhost/quickstart), [Tailscale installation](https://tailscale.com/download)
 
 ## Step 2 — Create the Discord app
 
@@ -53,7 +53,7 @@ docker run --rm -it --user "$(id -u):$(id -g)" \
 
 Have the user enter the Bot token at the hidden prompt. The CLI checks Discord credentials and intent flags, fetches the Application ID, and prints an invite link. If the bot is missing from the intended server, open that link, authorize the installation, then refresh the wizard. If the bot belongs to other servers and the target server is absent from the list, complete the invite and run the wizard again. Choose the server and its text or announcement channel by number.
 
-Enter the Grok Bot routine webhook URL and secret if they are ready, or skip those prompts and fill them locally before starting. The public base URL can wait until the tunnel is available. Verify the wizard reports writing `.env` with mode `0600` and generating `MCP_BEARER_TOKEN`. Never display the file to check it. For an existing installation, use the existing file and fix missing values locally.
+Enter the Grok Bot routine webhook URL and secret if they are ready, or skip those prompts and fill them locally before starting. Skip the public base URL for stdio. Verify the wizard reports writing `.env` with mode `0600` and generating `MCP_BEARER_TOKEN`. Never display the file to check it. For an existing installation, use the existing file and fix missing values locally.
 
 ### Local zero-JSON setup
 
@@ -67,14 +67,14 @@ Keep the wizard's `.env`. If there is no `bots.config.json`, copy `bots.config.e
 
 Set `bots.primary.webhook.url` to the routine webhook URL and keep the secret in `ROUTINE_WEBHOOK_SECRET` in `.env`, as referenced by the example's `auth.tokenEnv`. For thread replies, set the bot's JSON `replyMode` to `"thread"`. If the webhook URL embeds a credential, keep that JSON file private too. [JSON configuration reference](docs/CONFIGURATION.md#json-configuration)
 
-## Step 4 — Start the bridge and expose a stable HTTPS endpoint
+## Step 4 — Start one bridge daemon
 
 If the user skipped the webhook fields, have them obtain the HTTPS POST trigger URL and its Bearer credential from their Grok Bot routine and complete the selected configuration locally. The bridge needs them before startup. The routine prompt and connector can be configured in Step 5.
 
 - **Local.** Run `npm start` from the checkout. Once the bridge is ready, run `curl -fsS http://127.0.0.1:3030/healthz` in another terminal. Change the port if `MCP_PORT` is configured.
 - **Docker.** Run `docker compose up --build -d bridge`, then check `http://127.0.0.1:3030/healthz`. The bridge publishes this port on host loopback.
 
-After local health returns `{"ok":true}`, choose one public endpoint:
+After local health returns `{"ok":true}`, continue to Step 5 for stdio. Only set up a public endpoint for remote HTTP.
 
 | Tunnel | Launch |
 | --- | --- |
@@ -118,7 +118,11 @@ present, copy it as replyToMessageId. If the tool fails, report the failure
 in the routine result.
 ```
 
-### Streamable HTTP MCP Connector
+### Local stdio connector (default)
+
+Follow the [same-machine example](docs/MANUAL-SETUP.md#same-machine-default). Use command `node`, args `["<absolute path>/dist/main/cli.js", "mcp-stdio"]`, and `execution_target` set to `"box"`. Start in the bridge directory or prepend the absolute `--env-file` argument as shown in the example. Confirm the saved connector lists `discord_reply`.
+
+### Remote Streamable HTTP connector
 
 In a Grok Bot connector that supports custom request headers, enter these fields:
 
@@ -133,15 +137,15 @@ Ask the user to enter the token directly into the connector UI. Confirm the save
 
 ## Step 6 — Run doctor, then try the first live mention
 
-With the bridge and tunnel running, use the command for the chosen setup:
+With the daemon running, use the command for the chosen setup:
 
 | Setup | Command |
 | --- | --- |
 | Local checkout | `node dist/main/cli.js doctor` |
 | Verified npm package | `npx grokbot-discord-bridge doctor` |
-| Docker Compose | `docker compose exec bridge node dist/main/cli.js doctor --public-url 'https://<public-domain>'` |
+| Docker Compose | `docker compose exec bridge node dist/main/cli.js doctor` |
 
-For the first two commands, set `PUBLIC_BASE_URL` in `.env` or pass `--public-url 'https://<public-domain>'`. Replace the placeholder with your tunnel's actual HTTPS origin. Resolve required failures before the first live test. Verify Discord membership and channel permissions, local and public `/healthz` returning 200, unauthenticated public `/mcp` returning 401, and authenticated local and public `/mcp` `initialize` succeeding (doctor sends `MCP_BEARER_TOKEN` internally and never prints it). Doctor uses a HEAD request to the routine webhook. It checks reachability without launching the routine. A HEAD warning may reflect a webhook that only accepts POST.
+Verify Discord membership, channel permissions, local health and authenticated MCP initialization. For stdio, skipped public checks are expected. For remote HTTP, set `PUBLIC_BASE_URL` or append `--public-url 'https://<public-domain>'`. Verify public health returns 200, unauthenticated MCP returns 401 and authenticated initialization succeeds. Resolve failures before the first live test. Doctor uses a HEAD request to the routine webhook. It checks reachability without launching the routine. A HEAD warning may reflect a webhook that only accepts POST.
 
 Once the user approves the live test, have them post `@<bot> Reply with “smoke test OK”` in the allowlisted channel using a real Discord mention, or DM the bot to receive a 10-minute 6-character pairing code, confirm the intended account, approve that code via `discord_approve_pairing`, and send a second DM. Confirm the routine was triggered and the bot replied inline, in a thread, or in the paired DM according to the configured mode. A green diagnostic checklist and a live reply are separate verification results.
 

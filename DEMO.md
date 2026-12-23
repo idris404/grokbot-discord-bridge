@@ -17,17 +17,17 @@ Show a Discord mention using recent channel context, followed by a proactive rem
 
 ## Run
 
-From the repository root, copy and edit the placeholders if you have no local configuration.
+From the repository root, copy and edit the placeholders if you have no local configuration. Set `NGROK_AUTHTOKEN` and `NGROK_DOMAIN` before starting the [ngrok Compose profile](docs/TUNNELS.md#ngrok-with-docker-compose).
 
 ```sh
 test -e .env || cp .env.example .env
 test -e bots.config.json || cp bots.config.example.json bots.config.json
-docker compose --profile quick-tunnel up --build -d
+docker compose --profile ngrok up --build -d
 curl -fsS http://127.0.0.1:3030/healthz
-docker compose logs -f cloudflared-quick
+docker compose logs -f ngrok
 ```
 
-Wait until the bridge is healthy, then use the printed tunnel URL plus `/mcp` and configure `Authorization: Bearer <MCP_BEARER_TOKEN>` in the connector. Confirm the connector lists all six tools. The bridge registers its slash commands on startup. If you need to run registration separately with the local configuration, use:
+Wait until the bridge is healthy, then use `https://<NGROK_DOMAIN>/mcp` with your configured hostname and configure `Authorization: Bearer <MCP_BEARER_TOKEN>` in the connector. Confirm the connector lists all six tools. The bridge registers its slash commands on startup. If you need to run registration separately with the local configuration, use:
 
 ```sh
 npm ci
@@ -37,5 +37,5 @@ node --env-file=.env --import tsx src/main/register-commands.ts
 When the demo is finished, stop the test stack and leave the SQLite volume in place:
 
 ```sh
-docker compose --profile quick-tunnel down
+docker compose --profile ngrok down
 ```

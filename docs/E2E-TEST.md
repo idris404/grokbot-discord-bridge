@@ -92,13 +92,13 @@ The HTTP listener starts after Discord Gateway becomes ready. From a second term
 curl -fsS http://127.0.0.1:3030/healthz
 ```
 
-Expect `{"ok":true}`. This confirms the local listener is serving. A successful health response does not test the webhook or MCP authentication. With `cloudflared` installed, start the quick tunnel and keep the process running.
+Expect `{"ok":true}`. This confirms the local listener is serving. Set the ngrok token and assigned dev domain in `.env`, then start ngrok in a second terminal. The [tunnel guide](TUNNELS.md) also covers Tailscale Funnel.
 
 ```sh
-cloudflared tunnel --url http://localhost:3030
+npm run tunnel:ngrok
 ```
 
-Use the printed HTTPS URL as `<tunnel-url>`. Substitute your configured port in both commands if you changed `MCP_PORT`. The quick tunnel exposes the HTTP service publicly. `/healthz` is public and `/mcp` is Bearer-protected. Use a dedicated test secret and stop the tunnel when finished.
+Use the printed HTTPS origin, without `/mcp`, as `<tunnel-url>`. If you changed `MCP_PORT`, use the new port in the health check and set `PORT` when launching the tunnel. `/healthz` is public and `/mcp` requires the MCP token. Use a dedicated test token and stop the tunnel when finished.
 
 ## Configure the Grok Bot routine and MCP connector
 
@@ -162,6 +162,6 @@ For every tool in a role-restricted guild, supply the matching conversation key 
 3. Look for an initial typing indicator in the source channel. Guild messages without a real mention are ignored.
 4. In the routine's run view, check that it received the POST with the fields above. The routine must accept the request with a 2xx status. An HTTP success alone does not post a Discord message.
 5. Check that the routine called `discord_reply` with the channel ID, conversation key, and triggering message ID. Look for `smoke-test OK` as a Discord reply to the mention in the same channel. An MCP 401 points to the Bearer header or token. An MCP 403 points to the HTTP Origin or peer IP filters. A tool-level destination denial points to the Discord allowlists or mismatched conversation details.
-6. Stop the bridge and tunnel with Ctrl-C when finished.
+6. Stop the bridge and ngrok with Ctrl-C when finished. If you used background Funnel, follow the [shutdown command](TUNNELS.md#tailscale-funnel).
 
 PR #3 keeps conversations, rate limits, and dispatch queues in process memory. Restarting clears that state. It has no SQLite persistence, `/new` command, reminder scheduler, or automatic fallback reply from the webhook response. Outbound MCP tools deny private threads. Verify the live Grok Bot connector's compatibility during the smoke test, including Bearer headers and stateless Streamable HTTP. Only configured routine URLs are called.

@@ -1,7 +1,10 @@
 import {
   conversationKeyFor, resolveBotSelection, type BotRouting, type Conversation, type InboundMessage, type RateLimitDecision, type SlidingWindowRateLimit,
 } from "../domain/index.js";
-import type { AgentDispatchRequest, AgentGatewayPort, ClockPort, ConversationRepositoryPort, RoutineBudgetPort } from "./ports.js";
+import {
+  RoutineDeliveryError, type AgentDispatchRequest, type AgentGatewayPort, type ClockPort,
+  type ConversationRepositoryPort, type RoutineBudgetPort, type RoutineWebhookPort,
+} from "./ports.js";
 
 export class MultiBotRoutingUseCase {
   private readonly botIds: ReadonlySet<string>;
@@ -49,10 +52,11 @@ export class DispatchRoutineUseCase implements AgentGatewayPort, RoutineBudgetPo
   private readonly pendingByChannel = new Map<string, Promise<void>>();
 
   constructor(
-    private readonly webhook: AgentGatewayPort,
+    private readonly webhook: RoutineWebhookPort,
     private readonly clock: ClockPort,
     private readonly limiter: SlidingWindowRateLimit,
     private readonly routineIdsByBot: ReadonlyMap<string, string>,
+    private readonly fallback?: { bots: ReadonlyMap<string, string>; log(message: string): void },
   ) {}
 
   routineIdFor(botId: string): string | undefined {
@@ -75,7 +79,7 @@ export class DispatchRoutineUseCase implements AgentGatewayPort, RoutineBudgetPo
       const decision = this.limiter.tryRun(routineId, conversation.userId, this.clock.now());
       if (decision !== "accepted") throw new RoutineRateLimitError(decision);
 
-      await this.webhook.dispatch({
+      await this.deliver({
         ...request,
         beforeRetry: () => {
           const retryDecision = this.limiter.tryRetry(routineId, this.clock.now());
@@ -89,6 +93,38 @@ export class DispatchRoutineUseCase implements AgentGatewayPort, RoutineBudgetPo
       await dispatch;
     } finally {
       if (this.pendingByChannel.get(channelId) === queueTail) this.pendingByChannel.delete(channelId);
+    }
+  }
+
+  private async deliver(request: AgentDispatchRequest): Promise<void> {
+    const primaryBotId = request.conversation.botId;
+    const fallbackBotId = this.fallback?.bots.get(primaryBotId);
+    if (!fallbackBotId) return this.webhook.dispatch(request);
+
+    try {
+      await this.webhook.dispatch(request);
+      this.fallback?.log(`Webhook accepted by primary bot ${primaryBotId}`);
+    } catch (error) {
+      if (!(error instanceof RoutineDeliveryError)) throw error;
+      const reason = typeof error.reason === "number" ? `HTTP ${error.reason}` : error.reason;
+      const route = `primary bot ${primaryBotId} (${reason}), fallback bot ${fallbackBotId}`;
+      const routineId = this.routineIdFor(fallbackBotId);
+      if (!routineId) throw error;
+
+      const decision = this.limiter.tryRetry(routineId, this.clock.now());
+      if (decision !== "accepted") {
+        this.fallback?.log(`Webhook fallback blocked by ${decision}: ${route}`);
+        throw error;
+      }
+
+      try {
+        await this.webhook.dispatch(request, fallbackBotId);
+      } catch (fallbackError) {
+        const failure = fallbackError instanceof RoutineDeliveryError ? fallbackError.message : "delivery failed";
+        this.fallback?.log(`Webhook fallback failed: ${route} (${failure})`);
+        throw error;
+      }
+      this.fallback?.log(`Webhook accepted by fallback bot ${fallbackBotId} after primary bot ${primaryBotId} failed (${reason})`);
     }
   }
 }

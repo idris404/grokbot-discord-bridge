@@ -131,6 +131,7 @@ Use [the example bots config](bots.config.example.json) to set:
 - `allowlist.guilds` entries with `channelIds` and optional `roleIds`. A supplied role list requires a match. An empty role list denies all guild senders. Threads inherit their parent channel for the allowlist. Add the test account to `allowlist.dmUserIds` for direct and proactive DMs.
 - `routing.channels`, `routing.roles`, and `routing.defaultBotId`. For a new conversation, an explicit `/ask bot:<name>` wins, followed by channel, configured role, and default. Routed conversations follow the current channel or default route. A bot selected explicitly, including by a matching role route, stays bound to its destination while that bot is configured. Every route must reference a configured bot.
 - `bots.<name>.webhook` with your routine URL, auth mode, payload field names, and optional timeout and retry overrides. Use the same `routineId` for bots that share an upstream routine. It defaults to the bot name.
+- `bots.<name>.fallbackBotId` optionally names a different configured bot for a single webhook attempt if primary delivery fails. See the [fallback example](docs/MULTI-BOT.md#optional-webhook-fallback).
 - `bots.<name>.replyMode` controls guild channel mentions. The default `"inline"` replies to the triggering message in the channel. Set `"thread"` to create or reuse a thread. Existing configs can omit this field.
 - `historyLimit` for the number of prior guild messages to include (default 10, range 0–99) and `userCooldownMs` for the dispatch cooldown (default 3000).
 

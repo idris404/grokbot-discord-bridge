@@ -171,3 +171,44 @@ it("keeps text mappings scalar and places author and reference metadata beside t
     text: "hello", recent: history, route: { ...request.conversation, messageMetadata: metadata },
   });
 });
+
+it("includes ordered messages[] for batched runs, preserves message compatibility, hashes all IDs, and avoids field collisions", async () => {
+  const file = {
+    id: "100000000000000002", filename: "shot.png", sizeBytes: 12, contentType: "image/png",
+    url: "https://cdn.discordapp.com/attachments/100000000000000001/100000000000000002/shot.png",
+  };
+  const first = { ...request.message, id: "m1", authorName: "Alex", content: "first", createdAt: 100, attachments: [file] };
+  const second = { ...request.message, id: "m2", authorName: "Alex", content: "second", createdAt: 200 };
+  const batched = { ...request, message: second, messages: [first, second] };
+
+  const obj = setup();
+  await obj.gateway.dispatch(batched);
+  await obj.gateway.dispatch({ ...request, message: second });
+  const batchedBody = JSON.parse(String(obj.send.mock.calls[0][1]?.body));
+  expect(batchedBody).toMatchObject({
+    message: { id: "m2", authorId: "user", authorName: "Alex", content: "second", createdAt: 200 },
+    messages: [
+      { id: "m1", authorId: "user", authorName: "Alex", content: "first", createdAt: 100, attachments: [file] },
+      { id: "m2", authorId: "user", authorName: "Alex", content: "second", createdAt: 200 },
+    ],
+  });
+  expect(batchedBody).not.toHaveProperty("attachments");
+  const batchedKey = new Headers(obj.send.mock.calls[0][1]?.headers).get("idempotency-key");
+  const singleKey = new Headers(obj.send.mock.calls[1][1]?.headers).get("idempotency-key");
+  expect(batchedKey).toMatch(/^[a-f0-9]{64}$/);
+  expect(batchedKey).not.toBe(singleKey);
+
+  const colliding = setup({
+    payload: { message: "messages", context: "history", conversation: "route", messageFormat: "text" },
+  });
+  await colliding.gateway.dispatch(batched);
+  expect(JSON.parse(String(colliding.send.mock.calls[0][1]?.body))).toEqual({
+    messages: "second",
+    _messages: [
+      { id: "m1", authorId: "user", authorName: "Alex", content: "first", createdAt: 100, attachments: [file] },
+      { id: "m2", authorId: "user", authorName: "Alex", content: "second", createdAt: 200 },
+    ],
+    history: request.history,
+    route: { ...request.conversation, messageMetadata: { id: "m2", authorId: "user", authorName: "Alex" } },
+  });
+});

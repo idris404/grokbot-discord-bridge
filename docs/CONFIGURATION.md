@@ -56,7 +56,8 @@ Add the following optional top-level object to `bots.config.json`. These are the
     "replyWindowMinutes": 30,
     "typingTimeoutSeconds": 120,
     "autoReactions": false,
-    "replyDelayMs": 600
+    "replyDelayMs": 600,
+    "burstWindowMs": 0
   }
 }
 ```
@@ -78,6 +79,16 @@ Set `conversation.autoReactions` to `true` for 👀 on an admitted message and �
 In JSON, set `conversation.replyToBotTrigger` to `true` to accept direct Discord replies to this bridge's own messages. It defaults to `false`. The original must still be readable in the same channel and younger than `conversation.replyWindowMinutes` (default 30, integer 1–1440). Optional `conversation.replyChannelIds` restricts this trigger to listed channel IDs, using the parent for threads. Omit it for all otherwise allowed channels or use `[]` for none. This filter never grants access or limits explicit mentions. Environment-only setups keep the defaults.
 
 Guild, channel and role checks still apply. DMs retain their allowlist and pairing requirements. Replies use normal routing, cooldowns and budgets. Busy channels can consume the 200 runs per routine and 300 total runs per rolling hour faster, including retries. Start with one channel.
+
+#### Burst coalescing
+
+In JSON, set `conversation.burstWindowMs` (integer 0–10000, default `0` = off, including in environment-only mode) to batch consecutive messages from the same user in the same conversation into one routine webhook run. When `burstWindowMs > 0`, the bridge anchors a fixed window to the first admitted message and flushes all admitted follow-ups that arrive within `burstWindowMs`, keeping added latency within the configured window.
+
+Every message must individually pass all existing checks before joining a batch: bot/webhook author ignore, guild/channel/role allowlist, DM allowlist and DM pairing, mention or enabled reply-to-bot trigger, and bot routing. Rejected messages never enter a batch and batching never changes which routine is woken. Slash commands (`/ask`, `/remind`) dispatch immediately without buffering, and `/new` flushes any pending burst for the prior session before buffering messages for the rotated session.
+
+With `burstWindowMs: 0`, rapid follow-ups from the same user within `userCooldownMs` (default 3000 ms) are dropped silently (`rate-limited`) without calling the webhook. With `burstWindowMs > 0`, `userCooldownMs` and the rolling hourly budgets (200 per routine, 300 global) are evaluated once per flushed batch at dispatch time rather than per buffered message, so follow-ups inside the burst window are not dropped by the cooldown. Between separate batches (or across different conversations for the same user), `userCooldownMs` still spaces dispatched runs from the previous flush timestamp; setting `userCooldownMs` to `<= burstWindowMs` (or `0`) prevents back-to-back batches in the same conversation from colliding with the cooldown.
+
+On graceful shutdown (`SIGINT`/`SIGTERM`), the bridge stops buffering and flushes pending bursts before closing Discord and SQLite. Failed or rate-limited batch dispatches keep the existing retry, fallback, feedback cancellation, and error logging behavior. Received reactions remain ignored for triggering, and no audio replies are sent.
 
 ### Allowlist example
 
@@ -109,7 +120,7 @@ npm run register-commands
 
 Supply the actual routine webhook URL from your Grok Bot setup. The placeholder URLs in the repository are examples. The bridge accepts HTTPS URLs and loopback HTTP for local testing. Configure the routine to accept the bridge's POST body and whichever auth mode you select.
 
-Every POST adds `Content-Type: application/json` and `Idempotency-Key`, the hexadecimal SHA-256 digest of `JSON.stringify([conversation.key, message.id])`. One auth mode applies:
+Every POST adds `Content-Type: application/json` and `Idempotency-Key`, the hexadecimal SHA-256 digest of `JSON.stringify([conversation.key, message.id])` (or `JSON.stringify([conversation.key, ...messages.map((m) => m.id)])` when 2 or more messages are coalesced in a burst). One auth mode applies:
 
 | Mode | Additional header |
 | --- | --- |
@@ -188,6 +199,7 @@ For the example primary bot, the field mapping is `message`, `history`, and `con
 - `replied` tracks successful `discord_reply` calls with the matching `messageId` or `replyToMessageId`. `repliedAt` is the first recorded delivery time in Unix milliseconds and is omitted for entries without a tracked reply. A conversation-only reply cannot identify a specific exchange.
 - If an existing payload mapping already uses `recap`, the bridge emits the new array as `_recap` and preserves the mapped field.
 - The attachment array is present when attachments pass validation. Override its field with `payload.attachments`. The unconfigured name is `attachments`, or `_attachments` if an existing mapping already uses that name. Each attachment's `contentType` is optional.
+- When `conversation.burstWindowMs > 0` coalesces 2 or more messages, the payload adds an ordered `messages` array (or `_messages` if an existing mapping already uses `messages`). Each entry carries `id`, `authorId`, optional `authorName`, optional `referencedMessage`, `content`, `createdAt`, and per-message `attachments` when present. For backward compatibility, the configured `message` field (along with `conversation.target.replyToMessageId`, `conversation.messageMetadata` in text mode, and top-level `attachments`) carries the **last** message in the batch. Single-message dispatches omit `messages`. All messages from an admitted batch are recorded in `recap` for later runs while the current run's `recap` contains only prior exchanges.
 - A `/remind` POST includes `conversation.reminder` with `id`, `routineId`, `userId`, `conversationKey`, `dueAt`, and `content`. The routine must schedule the later MCP call. The bridge persists that request metadata.
 
 ### Reading inbound attachments

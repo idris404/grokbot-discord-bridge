@@ -1,0 +1,49 @@
+import { ChannelType, Client, Events, InteractionContextType, MessageFlags, type ChatInputCommandInteraction } from "discord.js";
+import { expect, it, vi } from "vitest";
+import { DiscordGateway } from "../src/adapters/discord/discord-gateway.js";
+
+it("registers /new and passes Discord identity and roles to the rotation use case", async () => {
+  const discord = new DiscordGateway();
+  const register = vi.fn(async () => {});
+  const rotate = vi.fn(async () => "rotated" as const);
+  const deferReply = vi.fn(async () => {});
+  const editReply = vi.fn(async () => {});
+
+  const ready = vi.spyOn(Client.prototype, "isReady").mockReturnValue(true);
+  const login = vi.spyOn(Client.prototype, "login").mockImplementation(async function (this: Client) {
+    Object.defineProperty(this, "application", { value: { commands: { create: register } } });
+    return "synthetic-token";
+  });
+
+  try {
+    await discord.connect("synthetic-token", async () => {}, () => {}, rotate);
+    expect(register).toHaveBeenCalledWith(expect.objectContaining({
+      name: "new", contexts: [InteractionContextType.Guild, InteractionContextType.BotDM],
+    }));
+
+    const client = login.mock.contexts[0] as Client;
+    client.emit(Events.InteractionCreate, {
+      isChatInputCommand: () => true,
+      commandName: "new",
+      inGuild: () => true,
+      deferReply,
+      editReply,
+      channelId: "channel",
+      channel: { id: "channel", guildId: "guild", type: ChannelType.GuildText, isThread: () => false },
+      member: { roles: ["member"] },
+      user: { id: "user" },
+    } as unknown as ChatInputCommandInteraction);
+
+    await vi.waitFor(() => expect(editReply).toHaveBeenCalledWith("Started a new Grok conversation."));
+    expect(deferReply).toHaveBeenCalledWith({ flags: MessageFlags.Ephemeral });
+    expect(rotate).toHaveBeenCalledWith({
+      location: { kind: "guild", guildId: "guild", channelId: "channel" },
+      roleIds: ["member"],
+      userId: "user",
+    });
+  } finally {
+    discord.close();
+    ready.mockRestore();
+    login.mockRestore();
+  }
+});

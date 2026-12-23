@@ -30,7 +30,7 @@ npm start
 Guild messages require an explicit bot mention in an allowed channel. If a
 guild specifies role IDs, the sender must have one of those roles. DMs require
 an allowed user ID. Channel routes take precedence over role routes, followed
-by the default bot. Conversation state lives in memory.
+by the default bot. Conversation mappings persist in SQLite.
 
 ## MCP server
 
@@ -46,6 +46,17 @@ address and ignores forwarded address headers. Requests that supply an
 The Discord tools accept a channel ID. For guilds with role restrictions, supply
 the matching inbound conversation key so the bridge can recheck the user's
 current Discord roles. Outbound tools deny private threads.
+
+## Conversation storage
+
+`SQLITE_PATH` defaults to `./data/bridge.sqlite`. The bridge creates the parent
+directory and migrates the database on startup. Use `:memory:` for a disposable
+run. The Discord `/new` command rotates the active conversation ID for the
+requesting user's current bot route. The Discord destination and stored reminder
+metadata stay attached, and later inbound requests omit context from before the
+reset. Use `conversation.conversationId` for the routine's upstream session
+and keep passing `conversation.key` to MCP as `conversationKey`. Reminder
+scheduling is still pending.
 
 ## Routine webhooks
 

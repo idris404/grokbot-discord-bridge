@@ -67,6 +67,7 @@ const botsSchema = z.strictObject({
 
 const envSchema = z.object({
   DISCORD_BOT_TOKEN: z.string().trim().min(1).refine((value) => value !== "replace-with-discord-bot-token"),
+  SQLITE_PATH: z.string().trim().min(1).default("./data/bridge.sqlite"),
   BOTS_CONFIG_PATH: z.string().trim().min(1).default("bots.config.json"),
 });
 

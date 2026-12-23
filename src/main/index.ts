@@ -4,13 +4,13 @@ import { serve } from "@hono/node-server";
 import { loadBotsConfig, parseBridgeEnv } from "../adapters/config/bridge-config.js";
 import { parseMcpEnv } from "../adapters/config/mcp-config.js";
 import { DiscordGateway } from "../adapters/discord/discord-gateway.js";
-import { InMemoryConversationRepository } from "../adapters/in-memory/conversation-repository.js";
+import { SqliteRepository } from "../adapters/sqlite/sqlite-repository.js";
 import { RoutineWebhookGateway } from "../adapters/webhook/routine-webhook-gateway.js";
 import { SlidingWindowRateLimit } from "../domain/index.js";
 import { createMcpApp } from "../adapters/mcp/http-server.js";
 import {
   AddReactionUseCase, AuthorizeOutboundTarget, DispatchRoutineUseCase, FetchHistoryUseCase,
-  HandleInboundMessageUseCase, MultiBotRoutingUseCase,
+  HandleInboundMessageUseCase, MultiBotRoutingUseCase, RotateConversationUseCase,
   SendProactiveMessageUseCase, SendReplyUseCase, TriggerTypingUseCase,
 } from "../application/index.js";
 
@@ -21,7 +21,6 @@ export async function startBridge(env: Readonly<Record<string, string | undefine
   const mcp = parseMcpEnv(env);
   const config = await loadBotsConfig(settings.BOTS_CONFIG_PATH);
   const chat = new DiscordGateway();
-  const conversations = new InMemoryConversationRepository();
   const clock = { now: Date.now };
   const botIds = Object.keys(config.bots);
   const routing = new MultiBotRoutingUseCase(config.routing, botIds);
@@ -31,6 +30,8 @@ export async function startBridge(env: Readonly<Record<string, string | undefine
     new SlidingWindowRateLimit(config.userCooldownMs),
     new Map(botIds.map((id) => [id, config.bots[id].routineId ?? id])),
   );
+  const conversations = SqliteRepository.open(settings.SQLITE_PATH);
+  const rotate = new RotateConversationUseCase(conversations, routing, config.allowlist, clock, randomUUID);
   const handleInbound = new HandleInboundMessageUseCase(chat, gateway, conversations, clock, config, routing, randomUUID);
   const authorize = new AuthorizeOutboundTarget(chat, conversations, config.allowlist);
   const app = createMcpApp({
@@ -45,20 +46,22 @@ export async function startBridge(env: Readonly<Record<string, string | undefine
     react: new AddReactionUseCase(chat, authorize),
   });
 
-  await chat.connect(
-    settings.DISCORD_BOT_TOKEN,
-    (message) => handleInbound.execute(message),
-    () => console.error("Discord Gateway operation failed"),
-  );
-
   try {
+    await chat.connect(
+      settings.DISCORD_BOT_TOKEN,
+      (message) => handleInbound.execute(message),
+      () => console.error("Discord Gateway operation failed"),
+      (input) => rotate.execute(input),
+    );
     const server = serve({ fetch: app.fetch, hostname: mcp.MCP_HOST, port: mcp.MCP_PORT });
     if (!server.listening) await once(server, "listening");
     return () => {
-      server.close(() => chat.close());
+      chat.close();
+      server.close(() => conversations.close());
     };
   } catch (error) {
     chat.close();
+    conversations.close();
     throw error;
   }
 }

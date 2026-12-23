@@ -1,6 +1,8 @@
-import type { ChatLocation, ChatMessage, Conversation, InboundMessage, Reminder, RoutineBudget } from "../domain/index.js";
+import type { ChatLocation, ChatMessage, Conversation, InboundMessage, OutboundFile, Reminder, RoutineBudget } from "../domain/index.js";
 
 export interface ChatPlatformPort {
+  openDm(userId: string): Promise<ChatLocation | undefined>;
+  sendFile(location: ChatLocation, file: OutboundFile, content?: string): Promise<void>;
   resolveLocation(channelId: string): Promise<ChatLocation | undefined>;
   getMemberRoleIds(guildId: string, userId: string): Promise<readonly string[]>;
   addReaction(location: ChatLocation, messageId: string, emoji: string): Promise<void>;

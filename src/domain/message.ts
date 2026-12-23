@@ -1,6 +1,12 @@
+import type { InboundAttachment } from "./attachment.js";
+
 export type ChatLocation =
   | { kind: "dm"; channelId: string; userId: string }
   | { kind: "guild"; channelId: string; guildId: string; parentChannelId?: string };
+
+export type ProactiveTarget =
+  | { channelId: string; userId?: never }
+  | { userId: string; channelId?: never };
 
 export interface ChatMessage {
   id: string;
@@ -14,6 +20,7 @@ export interface InboundMessage extends ChatMessage {
   roleIds: readonly string[];
   mentionsBot: boolean;
   fromBot: boolean;
+  attachments?: readonly InboundAttachment[];
 }
 
 export function routingChannelId(location: ChatLocation): string {

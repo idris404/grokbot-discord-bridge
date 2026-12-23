@@ -3,13 +3,15 @@ import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { z } from "zod";
 import {
   OutboundAccessDeniedError, type AddReactionUseCase, type FetchHistoryUseCase,
-  type SendProactiveMessageUseCase, type SendReplyUseCase, type TriggerTypingUseCase,
+  type SendFileUseCase, type SendProactiveMessageUseCase, type SendReplyUseCase, type TriggerTypingUseCase,
 } from "../../application/index.js";
+import { discordMessageLimit, maxOutboundFileBytes } from "../../domain/index.js";
 import { discordIdSchema } from "../config/bridge-config.js";
 
 export interface DiscordToolUseCases {
   reply: SendReplyUseCase;
   send: SendProactiveMessageUseCase;
+  sendFile: SendFileUseCase;
   history: FetchHistoryUseCase;
   typing: TriggerTypingUseCase;
   react: AddReactionUseCase;
@@ -20,6 +22,32 @@ const target = {
   conversationKey: z.string().min(1).max(256).optional(),
 };
 const content = z.string().max(20_000).refine((value) => value.trim().length > 0);
+
+const proactiveTarget = {
+  channelId: discordIdSchema.optional().describe("Discord channel or thread ID; provide exactly one target"),
+  userId: discordIdSchema.optional().describe("Allowlisted Discord user ID for a DM; provide exactly one target"),
+  conversationKey: target.conversationKey,
+};
+
+function destination({ channelId, userId, conversationKey }: {
+  channelId?: string;
+  userId?: string;
+  conversationKey?: string;
+}) {
+  if (channelId !== undefined && userId === undefined) return { channelId, conversationKey };
+  if (userId !== undefined && channelId === undefined) return { userId, conversationKey };
+  throw new OutboundAccessDeniedError();
+}
+
+export const maxBase64FileLength = 4 * Math.ceil(maxOutboundFileBytes / 3);
+
+function decodeFile(encoded: string): Buffer {
+  const bytes = Buffer.from(encoded, "base64");
+  if (bytes.length > maxOutboundFileBytes || bytes.toString("base64") !== encoded) {
+    throw new Error("Provide canonical base64 for a file of up to 8 MiB");
+  }
+  return bytes;
+}
 
 async function call(action: () => Promise<unknown>): Promise<CallToolResult> {
   try {
@@ -39,9 +67,23 @@ export function createDiscordToolServer(useCases: DiscordToolUseCases): McpServe
   }, (input) => call(() => useCases.reply.execute(input)));
 
   server.registerTool("discord_send", {
-    description: "Send a proactive message to an allowed Discord channel",
-    inputSchema: { ...target, content },
-  }, (input) => call(() => useCases.send.execute(input)));
+    description: "Send a proactive message to an allowed Discord channel or user DM",
+    inputSchema: { ...proactiveTarget, content },
+  }, (input) => call(() => useCases.send.execute({ ...destination(input), content: input.content })));
+
+  server.registerTool("discord_send_file", {
+    description: "Upload one file of up to 8 MiB to an allowed Discord channel or user DM",
+    inputSchema: {
+      ...proactiveTarget,
+      filename: z.string().min(1).max(512),
+      base64: z.string().min(4).max(maxBase64FileLength),
+      caption: z.string().max(discordMessageLimit).optional(),
+    },
+  }, (input) => call(() => useCases.sendFile.execute({
+    ...destination(input),
+    file: { filename: input.filename, bytes: decodeFile(input.base64) },
+    content: input.caption,
+  })));
 
   server.registerTool("discord_typing", {
     description: "Show a typing indicator in an allowed Discord channel",

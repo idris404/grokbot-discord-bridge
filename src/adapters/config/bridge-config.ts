@@ -30,9 +30,12 @@ const webhookSchema = z.strictObject({
     z.strictObject({ type: z.literal("hmac-sha256"), secretEnv }),
   ]),
   payload: z.strictObject({
-    message: fieldName, context: fieldName, conversation: fieldName,
+    message: fieldName, context: fieldName, conversation: fieldName, attachments: fieldName.optional(),
     messageFormat: z.enum(["object", "text"]).default("object"),
-  }).refine(({ message, context, conversation }) => new Set([message, context, conversation]).size === 3),
+  }).refine(({ message, context, conversation, attachments }) => {
+    const fields = [message, context, conversation, ...(attachments === undefined ? [] : [attachments])];
+    return new Set(fields).size === fields.length;
+  }),
   timeoutMs: z.number().int().min(1).max(60_000).default(10_000),
   maxRetries: z.number().int().min(0).max(5).default(2),
   initialRetryDelayMs: z.number().int().min(1).max(10_000).default(250),

@@ -1,4 +1,4 @@
-const limit = 2_000;
+export const discordMessageLimit = 2_000;
 const fence = "```";
 
 export function chunkMessage(content: string): string[] {
@@ -16,7 +16,7 @@ export function chunkMessage(content: string): string[] {
     if (delimiter && line.length <= 40 && (language === undefined || delimiter[1] === "")) {
       const nextLanguage = language === undefined ? delimiter[1] : undefined;
       const reserve = nextLanguage === undefined ? 0 : 4;
-      if (chunk.length + line.length + reserve > limit) flush();
+      if (chunk.length + line.length + reserve > discordMessageLimit) flush();
       chunk += line;
       language = nextLanguage;
       continue;
@@ -24,7 +24,7 @@ export function chunkMessage(content: string): string[] {
 
     let remaining = line;
     while (remaining.length > 0) {
-      const available = limit - chunk.length - (language === undefined ? 0 : 4);
+      const available = discordMessageLimit - chunk.length - (language === undefined ? 0 : 4);
       if (remaining.length <= available) {
         chunk += remaining;
         break;

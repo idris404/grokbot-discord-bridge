@@ -1,10 +1,21 @@
 import type { ChatPlatformPort } from "../../src/application/index.js";
-import type { ChatLocation, ChatMessage, InboundMessage } from "../../src/domain/index.js";
+import type { ChatLocation, ChatMessage, InboundMessage, OutboundFile } from "../../src/domain/index.js";
 
 export class FakeChatPlatform implements ChatPlatformPort {
   readonly calls: { action: string; channelId: string; value?: unknown }[] = [];
   readonly locations = new Map<string, ChatLocation>();
   readonly memberRoles = new Map<string, readonly string[]>();
+
+  readonly dmChannels = new Map<string, ChatLocation>();
+
+  async openDm(userId: string): Promise<ChatLocation | undefined> {
+    this.calls.push({ action: "open-dm", channelId: userId });
+    return this.dmChannels.get(userId);
+  }
+
+  async sendFile(location: ChatLocation, file: OutboundFile, content?: string): Promise<void> {
+    this.calls.push({ action: "file", channelId: location.channelId, value: { file, content } });
+  }
 
   async resolveLocation(channelId: string): Promise<ChatLocation | undefined> {
     this.calls.push({ action: "resolve", channelId });

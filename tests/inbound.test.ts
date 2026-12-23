@@ -98,6 +98,24 @@ describe("HandleInboundMessageUseCase", () => {
     expect(chat.calls.filter(({ action }) => action === "thread")).toHaveLength(1);
   });
 
+  it("reuses the persisted DM conversation and sends only safe attachment metadata without a mention", async () => {
+    const { chat, conversations, dispatched, useCase } = setup();
+    const location = { kind: "dm", channelId: "dm", userId: "user" } as const;
+    const id = "100000000000000012";
+    const file = {
+      id, filename: "../note.txt", sizeBytes: 2,
+      url: `https://cdn.discordapp.com/attachments/100000000000000011/${id}/note.txt?hm=synthetic`,
+    };
+    const bad = { ...file, url: "https://example.invalid/file" };
+    await useCase.execute({ ...guildMessage, location, mentionsBot: false, attachments: [bad, file] });
+    await useCase.execute({ ...guildMessage, id: "next", location, mentionsBot: false });
+    const first = dispatched[0].conversation;
+    expect(await conversations.find(first.key)).toEqual(first);
+    expect(dispatched[1].conversation.conversationId).toBe(first.conversationId);
+    expect(dispatched[0].message.attachments).toEqual([{ ...file, filename: "note.txt" }]);
+    expect(chat.calls).toEqual([]);
+  });
+
   it("dispatches allowed DMs through the default route without collecting context", async () => {
     const { chat, dispatched, useCase } = setup();
     const location = { kind: "dm", channelId: "dm", userId: "user" } as const;

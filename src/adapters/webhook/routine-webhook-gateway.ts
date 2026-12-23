@@ -64,12 +64,15 @@ export class RoutineWebhookGateway implements AgentGatewayPort {
 
     const { webhook, applyAuth } = route;
     const { payload } = webhook;
+    const fields = [payload.message, payload.context, payload.conversation];
+    const attachmentsField = payload.attachments ?? (fields.includes("attachments") ? "_attachments" : "attachments");
     const body = JSON.stringify({
       [payload.message]: payload.messageFormat === "text"
         ? message.content
         : { id: message.id, authorId: message.authorId, content: message.content, createdAt: message.createdAt },
       [payload.context]: history,
       [payload.conversation]: reminder ? { ...conversation, reminder } : conversation,
+      ...(message.attachments?.length ? { [attachmentsField]: message.attachments } : {}),
     });
     const idempotencyKey = createHash("sha256").update(JSON.stringify([conversation.key, message.id])).digest("hex");
     const headers = new Headers({ "content-type": "application/json", "idempotency-key": idempotencyKey });

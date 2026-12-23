@@ -3,7 +3,7 @@ import { discordIdSchema } from "../config/bridge-config.js";
 
 const permissions = PermissionFlagsBits.ViewChannel | PermissionFlagsBits.ReadMessageHistory
   | PermissionFlagsBits.SendMessages | PermissionFlagsBits.CreatePublicThreads
-  | PermissionFlagsBits.SendMessagesInThreads | PermissionFlagsBits.AddReactions;
+  | PermissionFlagsBits.SendMessagesInThreads | PermissionFlagsBits.AddReactions | PermissionFlagsBits.AttachFiles;
 
 export function createInviteUrl(applicationId: string | undefined): string {
   const id = discordIdSchema.safeParse(applicationId?.trim());

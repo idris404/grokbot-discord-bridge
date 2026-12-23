@@ -1,6 +1,7 @@
 import {
   isAllowed,
   conversationKeyFor,
+  selectInboundAttachments,
   type Allowlist,
   type ChatMessage,
   type InboundMessage,
@@ -77,8 +78,13 @@ export class HandleInboundMessageUseCase {
     const reminder = reminderDraft ? { ...reminderDraft, conversationKey: conversation.key } : undefined;
     if (reminder) this.conversations.saveReminder(reminder);
 
+    const outboundMessage = message.attachments
+      ? { ...message, attachments: selectInboundAttachments(message.attachments) }
+      : message;
     try {
-      await this.gateway.dispatch({ conversation, message, history, receivedAt, ...(reminder ? { reminder } : {}) });
+      await this.gateway.dispatch({
+        conversation, message: outboundMessage, history, receivedAt, ...(reminder ? { reminder } : {}),
+      });
     } catch (error) {
       if (error instanceof RoutineRateLimitError) return "rate-limited";
       throw error;

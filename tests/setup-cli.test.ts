@@ -200,6 +200,24 @@ describe("doctor", () => {
     expect(io.output()).toContain("[PASS] Local /healthz returned 200");
   });
 
+  it.each([{ channelIds: "*" }, {}])("inspects guild text channels for policy %j", async (policy) => {
+    await writeFile(join(directory, "bots.config.json"), JSON.stringify({
+      ...example, allowlist: { dmUserIds: [], guilds: { [guildId]: policy } },
+    }));
+    const anotherChannel = "100000000000000006";
+    const voiceChannel = "100000000000000007";
+    const { fetcher } = fakeFetch({
+      ...discordFixtures(),
+      [channelsPath]: [channel, { ...channel, id: anotherChannel }, { ...channel, id: voiceChannel, type: 2 }],
+    }, { ...endpoints, [`HEAD ${example.bots.primary.webhook.url}`]: 204 });
+    const io = fakeIO();
+    expect(await runDoctor(env, fetcher, io.print, publicUrl, directory)).toBe(0);
+    expect(io.output()).not.toMatch(/\[(FAIL|WARN)\]/);
+    expect(io.output()).toContain(`Channel ${channelId} permissions are set`);
+    expect(io.output()).toContain(`Channel ${anotherChannel} permissions are set`);
+    expect(io.output()).not.toContain(voiceChannel);
+  });
+
   it("fails with instructions for enabling Message Content Intent", async () => {
     const { fetcher } = fakeFetch(discordFixtures(0), endpoints);
     const io = fakeIO();

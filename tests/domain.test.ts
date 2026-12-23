@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   chunkMessage, isAllowed, redactSecrets, resolveBotRoute, SlidingWindowRateLimit,
-  type InboundMessage,
+  type Allowlist, type InboundMessage,
 } from "../src/domain/index.js";
 
 describe("allowlists and routing", () => {
@@ -13,6 +13,30 @@ describe("allowlists and routing", () => {
     expect(isAllowed(policy, target, [])).toBe(false);
     expect(isAllowed(policy, { ...target, guildId: "other" }, ["r"])).toBe(false);
     expect(isAllowed(policy, { ...target, parentChannelId: "other" }, ["r"])).toBe(false);
+  });
+
+  it.each<Allowlist["guilds"][string]>([{ channelIds: "*" }, {}])(
+    "allows every channel and thread for guild policy %j",
+    (guildPolicy) => {
+      const guildWide = { ...policy, guilds: { guild: guildPolicy } };
+      const channel = { kind: "guild", guildId: "guild", channelId: "another" } as const;
+      expect(isAllowed(guildWide, channel, [])).toBe(true);
+      expect(isAllowed(guildWide, target, [])).toBe(true);
+      expect(isAllowed(guildWide, { ...target, guildId: "other" }, [])).toBe(false);
+    },
+  );
+
+  it("applies role restrictions to guild-wide policies", () => {
+    const guildWide = { ...policy, guilds: { guild: { roleIds: ["r"] } } };
+    expect(isAllowed(guildWide, target, ["r"])).toBe(true);
+    expect(isAllowed(guildWide, target, [])).toBe(false);
+    expect(isAllowed({ ...policy, guilds: { guild: { channelIds: "*", roleIds: [] } } }, target, ["r"])).toBe(false);
+  });
+
+  it("denies channels and threads when the channel list is empty", () => {
+    const denied = { ...policy, guilds: { guild: { channelIds: [] } } };
+    expect(isAllowed(denied, { kind: "guild", guildId: "guild", channelId: "parent" }, [])).toBe(false);
+    expect(isAllowed(denied, target, [])).toBe(false);
   });
 
   it("authorizes DMs only by recipient", () => {

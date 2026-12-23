@@ -6,7 +6,9 @@ import { parseMcpEnv } from "../adapters/config/mcp-config.js";
 import { DiscordGateway } from "../adapters/discord/discord-gateway.js";
 import { SqliteRepository } from "../adapters/sqlite/sqlite-repository.js";
 import { RoutineWebhookGateway } from "../adapters/webhook/routine-webhook-gateway.js";
-import { DmPairingRateLimit, SlidingWindowRateLimit, dmPairingCodeLength, pairingCodeFromBytes } from "../domain/index.js";
+import {
+  DmPairingApprovalRateLimit, DmPairingRateLimit, SlidingWindowRateLimit, dmPairingCodeLength, pairingCodeFromBytes,
+} from "../domain/index.js";
 import { createMcpApp } from "../adapters/mcp/http-server.js";
 import {
   AddReactionUseCase, ApproveDmPairingUseCase, AskUseCase, AuthorizeOutboundTarget, ChallengeDmPairingUseCase,
@@ -45,6 +47,7 @@ export async function startBridge(env: Readonly<Record<string, string | undefine
     clock,
     new DmPairingRateLimit(),
     () => pairingCodeFromBytes(randomBytes(dmPairingCodeLength)),
+    { allowlist: config.allowlist },
   );
   const handleInbound = new HandleInboundMessageUseCase(chat, gateway, conversations, clock, config, routing, randomUUID, dmPairing);
   const authorize = new AuthorizeOutboundTarget(chat, conversations, config.allowlist);
@@ -59,7 +62,7 @@ export async function startBridge(env: Readonly<Record<string, string | undefine
     history: new FetchHistoryUseCase(chat, authorize),
     typing: new TriggerTypingUseCase(chat, authorize),
     react: new AddReactionUseCase(chat, authorize),
-    approvePairing: new ApproveDmPairingUseCase(conversations, clock),
+    approvePairing: new ApproveDmPairingUseCase(conversations, clock, new DmPairingApprovalRateLimit()),
   });
 
   try {

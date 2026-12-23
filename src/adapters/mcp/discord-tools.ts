@@ -110,7 +110,7 @@ export function createDiscordToolServer(useCases: DiscordToolUseCases): McpServe
   server.registerTool("discord_approve_pairing", {
     description: "Approve a 6-character DM pairing code and add its Discord user to the persisted DM allowlist",
     inputSchema: {
-      code: z.string().trim().min(1).max(64).describe("6-character pairing code shown to the Discord DM user"),
+      code: z.string().max(64).describe("6-character pairing code shown to the Discord DM user"),
     },
   }, ({ code }) => call(async () => {
     if (!useCases.approvePairing) throw new DmPairingError("DM pairing is not configured");

@@ -4,6 +4,9 @@ export const dmPairingTtlMs = 10 * 60 * 1_000;
 export const dmPairingUserCooldownMs = 60 * 1_000;
 export const dmPairingHourlyUserLimit = 5;
 export const dmPairingHourlyGlobalLimit = 30;
+export const dmPairingApprovalMaxFailures = 5;
+export const dmPairingApprovalWindowMs = 10 * 60 * 1_000;
+export const dmPairingApprovalLockoutMs = 15 * 60 * 1_000;
 
 const hour = 60 * 60 * 1_000;
 const pairingCodePattern = /^[A-Z0-9]{6}$/;
@@ -84,5 +87,60 @@ export class DmPairingRateLimit {
     this.attempts.push({ userId, at: now });
     if (this.userCooldownMs > 0) this.lastByUser.set(userId, now);
     return "accepted";
+  }
+}
+
+export interface DmPairingApprovalRateLimitOptions {
+  maxFailures?: number;
+  windowMs?: number;
+  lockoutMs?: number;
+}
+
+export class DmPairingApprovalRateLimit {
+  private readonly maxFailures: number;
+  private readonly windowMs: number;
+  private readonly lockoutMs: number;
+  private failures: number[] = [];
+  private lockedUntil = Number.NEGATIVE_INFINITY;
+  private latestTime = Number.NEGATIVE_INFINITY;
+
+  constructor(options: DmPairingApprovalRateLimitOptions = {}) {
+    this.maxFailures = options.maxFailures ?? dmPairingApprovalMaxFailures;
+    this.windowMs = options.windowMs ?? dmPairingApprovalWindowMs;
+    this.lockoutMs = options.lockoutMs ?? dmPairingApprovalLockoutMs;
+    if (!Number.isSafeInteger(this.maxFailures) || this.maxFailures < 1) {
+      throw new RangeError("Pairing approval failure limit must be a positive integer");
+    }
+    if (!Number.isFinite(this.windowMs) || this.windowMs <= 0) {
+      throw new RangeError("Pairing approval failure window must be a positive finite duration");
+    }
+    if (!Number.isFinite(this.lockoutMs) || this.lockoutMs <= 0) {
+      throw new RangeError("Pairing approval lockout must be a positive finite duration");
+    }
+  }
+
+  isLocked(at: number): boolean {
+    const now = this.advance(at);
+    return now < this.lockedUntil;
+  }
+
+  recordFailure(at: number): "recorded" | "locked" {
+    const now = this.advance(at);
+    if (now < this.lockedUntil) return "locked";
+    this.failures.push(now);
+    if (this.failures.length >= this.maxFailures) {
+      this.lockedUntil = now + this.lockoutMs;
+      this.failures = [];
+      return "locked";
+    }
+    return "recorded";
+  }
+
+  private advance(at: number): number {
+    if (!Number.isFinite(at)) throw new RangeError("Pairing time must be finite");
+    const now = Math.max(this.latestTime, at);
+    this.latestTime = now;
+    this.failures = this.failures.filter((failureAt) => failureAt > now - this.windowMs);
+    return now;
   }
 }

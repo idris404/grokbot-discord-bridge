@@ -43,11 +43,15 @@ export interface DmAllowlistPort {
   isDmUserAllowed(userId: string): boolean;
 }
 
-export interface DmPairingRecord {
-  code: string;
+export interface PendingDmPairingRecord {
+  codeHash: string;
   userId: string;
   createdAt: number;
   expiresAt: number;
+}
+
+export interface DmPairingRecord extends PendingDmPairingRecord {
+  code: string;
 }
 
 export type DmPairingApprovalResult =
@@ -55,7 +59,7 @@ export type DmPairingApprovalResult =
   | { status: "invalid" | "expired" };
 
 export interface DmPairingRepositoryPort extends DmAllowlistPort {
-  findPendingDmPairing(userId: string): DmPairingRecord | undefined;
+  findPendingDmPairing(userId: string): PendingDmPairingRecord | undefined;
   saveDmPairingCode(userId: string, createdAt: number, expiresAt: number, generateCode: () => string): DmPairingRecord;
   approveDmPairing(code: string, now: number): DmPairingApprovalResult;
 }

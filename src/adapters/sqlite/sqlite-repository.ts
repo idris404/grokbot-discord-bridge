@@ -7,8 +7,10 @@ import type {
   DmPairingApprovalResult,
   DmPairingRecord,
   DmPairingRepositoryPort,
+  PendingDmPairingRecord,
 } from "../../application/index.js";
 import { normalizePairingCode, type ChatMessage, type Conversation, type ConversationExchange, type Reminder } from "../../domain/index.js";
+import { hashPairingCode } from "../pairing-code-hash.js";
 import { migrate } from "./migrations.js";
 import { immediateTransaction } from "./transaction.js";
 
@@ -245,43 +247,46 @@ export class SqliteRepository implements ConversationRepositoryPort, Conversatio
     return rows.map(({ userId, approvedAt }) => ({ userId, approvedAt }));
   }
 
-  findPendingDmPairing(userId: string): DmPairingRecord | undefined {
+  findPendingDmPairing(userId: string): PendingDmPairingRecord | undefined {
     const row = this.database.prepare(`
-      SELECT code, user_id AS userId, created_at AS createdAt, expires_at AS expiresAt
+      SELECT code_hash AS codeHash, user_id AS userId, created_at AS createdAt, expires_at AS expiresAt
       FROM dm_pairing_codes WHERE user_id = ?
-    `).get(userId) as (DmPairingRecord & Record<string, SQLOutputValue>) | undefined;
-    return row ? { code: row.code, userId: row.userId, createdAt: row.createdAt, expiresAt: row.expiresAt } : undefined;
+    `).get(userId) as (PendingDmPairingRecord & Record<string, SQLOutputValue>) | undefined;
+    return row
+      ? { codeHash: row.codeHash, userId: row.userId, createdAt: row.createdAt, expiresAt: row.expiresAt }
+      : undefined;
   }
 
   saveDmPairingCode(userId: string, createdAt: number, expiresAt: number, generateCode: () => string): DmPairingRecord {
     return immediateTransaction(this.database, () => {
       this.database.prepare("DELETE FROM dm_pairing_codes WHERE expires_at <= ? OR user_id = ?").run(createdAt, userId);
-      const exists = this.database.prepare("SELECT 1 FROM dm_pairing_codes WHERE code = ?");
+      const exists = this.database.prepare("SELECT 1 FROM dm_pairing_codes WHERE code_hash = ?");
       const insert = this.database.prepare(`
-        INSERT INTO dm_pairing_codes (code, user_id, created_at, expires_at) VALUES (?, ?, ?, ?)
+        INSERT INTO dm_pairing_codes (code_hash, user_id, created_at, expires_at) VALUES (?, ?, ?, ?)
       `);
       for (let attempt = 0; attempt < 8; attempt++) {
         const code = normalizePairingCode(generateCode());
-        if (!code) throw new Error("Generated DM pairing code is invalid");
-        if (exists.get(code) !== undefined) continue;
-        insert.run(code, userId, createdAt, expiresAt);
-        return { code, userId, createdAt, expiresAt };
+        const codeHash = code === undefined ? undefined : hashPairingCode(code);
+        if (!code || !codeHash) throw new Error("Generated DM pairing code is invalid");
+        if (exists.get(codeHash) !== undefined) continue;
+        insert.run(codeHash, userId, createdAt, expiresAt);
+        return { code, codeHash, userId, createdAt, expiresAt };
       }
       throw new Error("Could not allocate a unique DM pairing code");
     });
   }
 
   approveDmPairing(code: string, now: number): DmPairingApprovalResult {
-    const normalized = normalizePairingCode(code);
-    if (!normalized) return { status: "invalid" };
+    const codeHash = hashPairingCode(code);
+    if (!codeHash) return { status: "invalid" };
     return immediateTransaction(this.database, () => {
       const row = this.database.prepare(`
-        SELECT user_id AS userId, expires_at AS expiresAt FROM dm_pairing_codes WHERE code = ?
-      `).get(normalized) as ({ userId: string; expiresAt: number } & Record<string, SQLOutputValue>) | undefined;
+        SELECT user_id AS userId, expires_at AS expiresAt FROM dm_pairing_codes WHERE code_hash = ?
+      `).get(codeHash) as ({ userId: string; expiresAt: number } & Record<string, SQLOutputValue>) | undefined;
       this.database.prepare("DELETE FROM dm_pairing_codes WHERE expires_at <= ?").run(now);
       if (!row) return { status: "invalid" };
       if (row.expiresAt <= now) return { status: "expired" };
-      this.database.prepare("DELETE FROM dm_pairing_codes WHERE code = ?").run(normalized);
+      this.database.prepare("DELETE FROM dm_pairing_codes WHERE code_hash = ?").run(codeHash);
       this.database.prepare(`
         INSERT INTO dm_allowlist (user_id, approved_at) VALUES (?, ?)
         ON CONFLICT (user_id) DO NOTHING

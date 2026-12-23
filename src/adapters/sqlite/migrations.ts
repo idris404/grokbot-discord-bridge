@@ -49,18 +49,18 @@ const migrations = [
     CREATE INDEX exchanges_by_conversation_time ON conversation_exchanges (conversation_key, created_at, message_id);
   `,
   `
-    CREATE TABLE dm_pairing_codes (
-      code TEXT PRIMARY KEY NOT NULL CHECK (
-        length(code) = 6 AND code GLOB '[A-Z0-9][A-Z0-9][A-Z0-9][A-Z0-9][A-Z0-9][A-Z0-9]'
+    CREATE TABLE IF NOT EXISTS dm_pairing_codes (
+      code_hash TEXT PRIMARY KEY NOT NULL CHECK (
+        length(code_hash) = 64 AND code_hash NOT GLOB '*[^0-9a-f]*'
       ),
       user_id TEXT NOT NULL UNIQUE,
       created_at INTEGER NOT NULL,
       expires_at INTEGER NOT NULL CHECK (expires_at > created_at)
     ) STRICT;
 
-    CREATE INDEX dm_pairing_codes_by_expiry ON dm_pairing_codes (expires_at);
+    CREATE INDEX IF NOT EXISTS dm_pairing_codes_by_expiry ON dm_pairing_codes (expires_at);
 
-    CREATE TABLE dm_allowlist (
+    CREATE TABLE IF NOT EXISTS dm_allowlist (
       user_id TEXT PRIMARY KEY NOT NULL,
       approved_at INTEGER NOT NULL
     ) STRICT;

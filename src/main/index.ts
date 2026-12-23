@@ -51,7 +51,9 @@ export async function startBridge(env: Readonly<Record<string, string | undefine
     () => pairingCodeFromBytes(randomBytes(dmPairingCodeLength)),
     { allowlist: config.allowlist },
   );
-  const handleInbound = new HandleInboundMessageUseCase(chat, gateway, conversations, clock, config, routing, randomUUID, dmPairing);
+  const handleInbound = new HandleInboundMessageUseCase(
+    chat, gateway, conversations, clock, config, routing, randomUUID, dmPairing, (message) => console.error(message),
+  );
   const authorize = new AuthorizeOutboundTarget(chat, conversations, config.allowlist);
   const app = createMcpApp({
     bearerToken: mcp.MCP_BEARER_TOKEN,

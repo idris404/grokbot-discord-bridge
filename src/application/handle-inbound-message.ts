@@ -11,7 +11,14 @@ import {
 } from "../domain/index.js";
 import type { ChallengeDmPairingUseCase } from "./dm-pairing.js";
 import { MultiBotRoutingUseCase, RoutineRateLimitError } from "./route-routine.js";
-import type { AgentDispatchRequest, AgentGatewayPort, ChatPlatformPort, ClockPort, ConversationRepositoryPort } from "./ports.js";
+import {
+  RoutineDeliveryError,
+  type AgentDispatchRequest,
+  type AgentGatewayPort,
+  type ChatPlatformPort,
+  type ClockPort,
+  type ConversationRepositoryPort,
+} from "./ports.js";
 
 export type InboundCommandResult = "ignored" | "dispatched" | "rate-limited";
 export type InboundMessageResult = InboundCommandResult | "pairing-sent" | "pairing-rate-limited";
@@ -57,6 +64,7 @@ export class HandleInboundMessageUseCase {
     private readonly routing: MultiBotRoutingUseCase,
     private readonly newConversationId: () => string,
     private readonly dmPairing?: Pick<ChallengeDmPairingUseCase, "execute">,
+    private readonly logError?: (message: string) => void,
   ) {}
 
   async execute(message: InboundMessage, explicitBotId?: string): Promise<InboundMessageResult> {
@@ -109,7 +117,8 @@ export class HandleInboundMessageUseCase {
       const arrival = ++this.nextArrival;
       const policy = this.settings.conversation;
       const burstWindowMs = source === "message" ? (policy?.burstWindowMs ?? 0) : 0;
-      const bufferBurst = burstWindowMs > 0 && !this.closed;
+      const burstEnabled = burstWindowMs > 0;
+      const bufferBurst = burstEnabled && !this.closed;
       const { location, roleIds } = message;
       if (message.fromBot) return "ignored";
       if (location.kind === "dm" && location.userId !== message.authorId) return "ignored";
@@ -195,9 +204,10 @@ export class HandleInboundMessageUseCase {
         history,
         receivedAt,
         source,
+        ...(burstEnabled ? { skipUserCooldown: true } : {}),
         ...(inline ? { replyToMessageId: outboundMessage.id } : {}),
         ...(reminder ? { reminder } : {}),
-      });
+      }, burstEnabled);
     } finally {
       donePreparing();
     }
@@ -264,15 +274,15 @@ export class HandleInboundMessageUseCase {
   }
 
   private async flushBatch(batch: PendingBurst): Promise<void> {
+    const ordered = [...batch.entries].sort((a, b) =>
+      (a.message.createdAt - b.message.createdAt) || (a.arrival - b.arrival),
+    );
+    const last = ordered[ordered.length - 1];
+    const { conversation } = batch;
+    const { message, inline } = last;
+    const messages = ordered.map((entry) => entry.message);
+    let history: readonly ChatMessage[] = [];
     try {
-      const ordered = [...batch.entries].sort((a, b) =>
-        (a.message.createdAt - b.message.createdAt) || (a.arrival - b.arrival),
-      );
-      const last = ordered[ordered.length - 1];
-      const { conversation } = batch;
-      const { message, inline } = last;
-      const messages = ordered.map((entry) => entry.message);
-      let history: readonly ChatMessage[] = [];
       if (message.location.kind === "guild" && this.settings.historyLimit > 0) {
         history = await this.fetchHistory(message.location, messages, "message");
         if (conversation.historySince !== undefined) {
@@ -280,6 +290,12 @@ export class HandleInboundMessageUseCase {
           history = history.filter((entry) => entry.createdAt > historySince);
         }
       }
+    } catch (error) {
+      this.logUndeliveredBurst(conversation.key, messages, error);
+      batch.reject(error);
+      return;
+    }
+    try {
       const result = await this.sendDispatch({
         conversation,
         message,
@@ -287,21 +303,34 @@ export class HandleInboundMessageUseCase {
         history,
         receivedAt: this.clock.now(),
         source: "message",
+        skipUserCooldown: true,
         ...(inline ? { replyToMessageId: message.id } : {}),
-      });
+      }, true);
       batch.resolve(result);
     } catch (error) {
       batch.reject(error);
     }
   }
 
-  private async sendDispatch(request: AgentDispatchRequest): Promise<InboundCommandResult> {
+  private async sendDispatch(request: AgentDispatchRequest, logUndelivered = false): Promise<InboundCommandResult> {
+    const messages = request.messages?.length ? request.messages : [request.message];
     try {
       await this.gateway.dispatch(request);
     } catch (error) {
+      if (logUndelivered) this.logUndeliveredBurst(request.conversation.key, messages, error);
       if (error instanceof RoutineRateLimitError) return "rate-limited";
       throw error;
     }
     return "dispatched";
+  }
+
+  private logUndeliveredBurst(conversationKey: string, messages: readonly InboundMessage[], error: unknown): void {
+    const reason = error instanceof RoutineRateLimitError
+      ? error.decision
+      : error instanceof RoutineDeliveryError
+        ? (typeof error.reason === "number" ? `HTTP ${error.reason}` : error.reason)
+        : "dispatch-error";
+    const ids = messages.map(({ id }) => id).join(",");
+    this.logError?.(`Burst dispatch undelivered (${reason}): conversation=${conversationKey} messageIds=[${ids}]`);
   }
 }

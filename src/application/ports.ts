@@ -35,6 +35,7 @@ export interface AgentDispatchRequest {
   history: readonly ChatMessage[];
   receivedAt: number;
   source?: "message" | "command";
+  skipUserCooldown?: boolean;
   recap?: readonly ConversationExchange[];
   replyToMessageId?: string;
   reminder?: Reminder;

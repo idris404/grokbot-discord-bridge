@@ -80,7 +80,9 @@ export class DispatchRoutineUseCase implements AgentGatewayPort, RoutineBudgetPo
 
     const pending = this.pendingByChannel.get(channelId) ?? Promise.resolve();
     const dispatch = pending.then(async () => {
-      const decision = this.limiter.tryRun(routineId, conversation.userId, this.clock.now());
+      const decision = request.skipUserCooldown
+        ? this.limiter.tryRunWithoutUserCooldown(routineId, this.clock.now())
+        : this.limiter.tryRun(routineId, conversation.userId, this.clock.now());
       if (decision !== "accepted") throw new RoutineRateLimitError(decision);
 
       const recap = this.recordRecap(conversation, request);

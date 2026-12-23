@@ -51,16 +51,29 @@ For zero-JSON mode, leave `BOTS_CONFIG_PATH` unset and omit `bots.config.json`. 
 
 ### Deploy on Railway template and button (paid, usage-based option)
 
-> **Paid option.** Deploying on Railway is a **paid, usage-based option**. Always-on container compute and the required `/data` persistent volume accrue usage charges; promotional or trial credits do not provide a permanently free always-on Discord Gateway host. For a free setup, run the bridge on your own machine with [ngrok's free static dev domain or Tailscale Funnel](TUNNELS.md).
+**Deploy on Railway (paid)** · Button placeholder. The repository and GHCR image
+are private. The public template and its deploy button will be published at
+public launch. Always-on compute and the persistent volume incur usage charges.
 
-In your Railway workspace's template editor, add the GitHub-backed bridge service (using [`railway.json`](../railway.json) for the `Dockerfile` build, `/healthz` health check, `numReplicas: 1`, `ON_FAILURE` restarts, and `sleepApplication: false`), attach a `/data` volume, and enable public networking on port `3030`. Preconfigure `SQLITE_PATH=/data/bridge.sqlite`, `RAILWAY_RUN_UID=0`, `PORT=3030`, `MCP_PORT=3030`, and `MCP_HOST=0.0.0.0`. Mark `DISCORD_BOT_TOKEN`, `DISCORD_GUILD_ID`, `DISCORD_CHANNEL_ID`, `ROUTINE_WEBHOOK_URL`, and `ROUTINE_WEBHOOK_SECRET` as required deployer inputs (with `DISCORD_DM_USER_ID` optional). Set the template default for `MCP_BEARER_TOKEN` to `${{secret(32)}}` so each deployment generates an independent bearer secret; for a manually created service, paste an actual generated token instead. Keep the template private if it relies on private source or registry credentials. [Railway template creation and variable functions](https://docs.railway.com/templates/create)
+Configure the template in Railway's editor using the following specification.
+The GitHub service uses the checked-in [railway.json](../railway.json). [Railway template creation](https://docs.railway.com/templates/create)
 
-If you publish your own template in Railway and embed a **Deploy on Railway** button in internal or fork documentation, label it explicitly as a **paid, usage-based option** and substitute your template's code for `<your-template-code>` (this repository intentionally publishes no official hosted Railway account or template referral link):
+| Template setting | Value |
+| --- | --- |
+| Source | GitHub repository at the public release branch |
+| Build and runtime | Root `Dockerfile`, one replica, On Failure restarts, Serverless disabled |
+| Health check | `/healthz` with a 120-second startup timeout |
+| Public networking | Generate a public HTTPS domain with target port `3030` |
+| Required persistent volume | Mount at `/data` with `SQLITE_PATH=/data/bridge.sqlite` and `RAILWAY_RUN_UID=0` |
+| Listener and proxy | `MCP_HOST=0.0.0.0`, `MCP_PORT=3030`, and `PORT=3030` |
+| Generated connector secret | Set `MCP_BEARER_TOKEN` to `${{secret(64, "abcdef0123456789")}}` so each deployment gets a fresh 64-character hexadecimal token |
+| Discord channel policy | Default `DISCORD_CHANNEL_ID=*` to all channels in the selected guild. Deployer can supply one channel ID to narrow access. |
+| Required deployer inputs | `DISCORD_BOT_TOKEN`, `DISCORD_GUILD_ID`, `ROUTINE_WEBHOOK_URL`, `ROUTINE_WEBHOOK_SECRET` |
+| Optional deployer input | `DISCORD_DM_USER_ID` |
 
-```markdown
-<!-- Paid, usage-based hosting option (compute + persistent /data volume charges apply) -->
-[![Deploy on Railway (Paid, usage-based)](https://railway.com/button.svg)](https://railway.com/deploy/<your-template-code>)
-```
+At launch, replace the placeholders in the README and this guide with Railway's
+generated **Deploy on Railway** button and verified template URL. Keep the paid
+hosting label visible.
 
 ## Fly.io — paid, usage-based
 

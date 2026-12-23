@@ -40,7 +40,8 @@ export class RoutineDeliveryError extends Error {
 
 export interface ConversationRepositoryPort {
   find(key: string): Promise<Conversation | undefined>;
-  findThreadConversation(channelId: string, userId: string): Promise<Conversation | undefined>;
+  listByTarget(channelId: string, userId: string): Promise<readonly Conversation[]>;
+  bind(key: string, botId: string, explicit: boolean, newId: () => string): Promise<Conversation>;
   findByTarget(channelId: string, userId: string, botId: string): Promise<Conversation | undefined>;
   saveReminder(reminder: Reminder): void;
   rotate(key: string, conversationId: string, at: number): Promise<boolean>;

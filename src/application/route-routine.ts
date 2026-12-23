@@ -1,9 +1,9 @@
 import {
-  resolveBotRoute, type BotRouting, type InboundMessage, type RateLimitDecision, type SlidingWindowRateLimit,
+  conversationKeyFor, resolveBotSelection, type BotRouting, type Conversation, type InboundMessage, type RateLimitDecision, type SlidingWindowRateLimit,
 } from "../domain/index.js";
 import {
   RoutineDeliveryError, type AgentDispatchRequest, type AgentGatewayPort, type ClockPort,
-  type RoutineBudgetPort, type RoutineWebhookPort,
+  type ConversationRepositoryPort, type RoutineBudgetPort, type RoutineWebhookPort,
 } from "./ports.js";
 
 export class MultiBotRoutingUseCase {
@@ -14,9 +14,32 @@ export class MultiBotRoutingUseCase {
   }
 
   execute(message: Pick<InboundMessage, "location" | "roleIds">, explicitBotId?: string): string | undefined {
-    const id = explicitBotId ?? resolveBotRoute(this.routing, message);
-    return id !== undefined && this.botIds.has(id) ? id : undefined;
+    return this.select(message, [], explicitBotId)?.botId;
   }
+
+  select(message: Pick<InboundMessage, "location" | "roleIds">, conversations: readonly Conversation[], explicitBotId?: string) {
+    const bound = conversations.find(({ bindingMode, botId }) => bindingMode === "explicit" && this.botIds.has(botId));
+    const requested = explicitBotId ?? bound?.botId;
+    const selection = requested === undefined
+      ? resolveBotSelection(this.routing, message)
+      : { botId: requested, explicit: true };
+    return selection && this.botIds.has(selection.botId) ? selection : undefined;
+  }
+}
+
+export async function locateRoutedConversation(
+  conversations: ConversationRepositoryPort,
+  routing: MultiBotRoutingUseCase,
+  input: Pick<InboundMessage, "location" | "roleIds"> & { userId: string },
+) {
+  const { location, userId } = input;
+  const candidates = await conversations.listByTarget(location.channelId, userId);
+  const route = routing.select(input, candidates);
+  if (!route) return {};
+  const { botId } = route;
+  const existing = candidates.find((candidate) => candidate.botId === botId)
+    ?? await conversations.find(conversationKeyFor(location, userId, botId));
+  return { botId, conversation: existing?.botId === botId ? existing : undefined };
 }
 
 export class RoutineRateLimitError extends Error {

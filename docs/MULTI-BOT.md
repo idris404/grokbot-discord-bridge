@@ -43,6 +43,20 @@ that have no channel route. A role route grants no Discord access by itself.
 To restrict which roles can use a guild, add its optional `roleIds` allowlist.
 An empty `roleIds` list denies all guild senders.
 
+### Conversation bindings
+
+Routed conversations follow the current default or channel route on their
+next message. An explicit bot choice or a winning role route stays bound for
+that user and destination while the bot remains configured. This applies to
+threads, inline channel conversations, and DMs. A removed bot's binding falls
+back to current routing. When a mapping changes bots, the bridge keeps its
+Discord key and destination and starts a fresh upstream session for the new bot.
+
+SQLite schema version 3 adds `conversations.binding_mode`. Legacy rows start
+as routed. Back up the database before upgrading if you may need to roll back.
+Older versions reject a version 3 database, so a rollback to an older binary
+requires a pre-upgrade backup or a compatible database downgrade.
+
 ### Optional webhook fallback
 
 Set `bots.<primary>.fallbackBotId` to the ID of a different bot in the same

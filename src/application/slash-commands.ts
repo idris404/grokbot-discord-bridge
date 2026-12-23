@@ -1,8 +1,8 @@
-import { conversationKeyFor, isAllowed, type Allowlist, type InboundMessage } from "../domain/index.js";
+import { isAllowed, type Allowlist, type InboundMessage } from "../domain/index.js";
 import type { HandleInboundMessageUseCase } from "./handle-inbound-message.js";
 import type { ClockPort, ConversationRepositoryPort, RoutineBudgetPort } from "./ports.js";
 import type { RotateConversationInput } from "./rotate-conversation.js";
-import type { MultiBotRoutingUseCase } from "./route-routine.js";
+import { locateRoutedConversation, type MultiBotRoutingUseCase } from "./route-routine.js";
 
 export interface SlashCommandContext extends RotateConversationInput {
   interactionId: string;
@@ -53,8 +53,6 @@ type ReminderResult =
 export class RemindUseCase {
   constructor(
     private readonly inbound: HandleInboundMessageUseCase,
-    private readonly conversations: ConversationRepositoryPort,
-    private readonly routing: MultiBotRoutingUseCase,
     private readonly routines: RoutineBudgetPort,
     private readonly allowlist: Allowlist,
     private readonly clock: ClockPort,
@@ -65,16 +63,10 @@ export class RemindUseCase {
     const due = dueAt(when, this.clock.now());
     if (due === undefined || !content.trim()) return { state: "invalid-reminder" };
 
-    const { location, userId } = context;
-    const thread = explicitBotId === undefined && location.kind === "guild" && location.parentChannelId
-      ? await this.conversations.findThreadConversation(location.channelId, userId)
-      : undefined;
-    const botId = this.routing.execute(context, explicitBotId ?? thread?.botId);
-    const routineId = botId === undefined ? undefined : this.routines.routineIdFor(botId);
-    if (!botId || !routineId) return { state: "ignored" };
-
-    const state = await this.inbound.executeCommand(commandMessage(context, content), botId, {
-      id: context.interactionId, routineId, dueAt: due, content, userId,
+    const { userId } = context;
+    const state = await this.inbound.executeCommand(commandMessage(context, content), explicitBotId, (botId) => {
+      const routineId = this.routines.routineIdFor(botId);
+      return routineId ? { id: context.interactionId, routineId, dueAt: due, content, userId } : undefined;
     });
     return state === "dispatched" ? { state, dueAt: due } : { state };
   }
@@ -90,19 +82,12 @@ export class StatusUseCase {
 
   async execute(context: RotateConversationInput) {
     if (!allowed(this.allowlist, context)) return { state: "denied" } as const;
-    const { location, userId, roleIds } = context;
-    const thread = location.kind === "guild" && location.parentChannelId
-      ? await this.conversations.findThreadConversation(location.channelId, userId)
-      : undefined;
-    const botId = this.routing.execute(context, thread?.botId);
-    const conversation = botId === undefined ? undefined
-      : await this.conversations.findByTarget(location.channelId, userId, botId)
-        ?? await this.conversations.find(conversationKeyFor(location, userId, botId));
+    const { botId, conversation } = await locateRoutedConversation(this.conversations, this.routing, context);
 
     return {
       state: "ready" as const,
       botId,
-      conversationId: conversation && isAllowed(this.allowlist, conversation.target, roleIds)
+      conversationId: conversation && isAllowed(this.allowlist, conversation.target, context.roleIds)
         ? conversation.conversationId
         : undefined,
       budget: botId === undefined ? undefined : this.routines.remainingBudget(botId),

@@ -1,9 +1,14 @@
+import { DatabaseSync } from "node:sqlite";
 import { describe, expect, it, vi } from "vitest";
 import example from "../bots.config.example.json";
 import { parseBotsConfig } from "../src/adapters/config/bridge-config.js";
+import { SqliteRepository } from "../src/adapters/sqlite/sqlite-repository.js";
 import { RoutineWebhookGateway } from "../src/adapters/webhook/routine-webhook-gateway.js";
-import { DispatchRoutineUseCase, type AgentDispatchRequest } from "../src/application/index.js";
+import {
+  DispatchRoutineUseCase, HandleInboundMessageUseCase, MultiBotRoutingUseCase, type AgentDispatchRequest,
+} from "../src/application/index.js";
 import { SlidingWindowRateLimit } from "../src/domain/index.js";
+import { FakeChatPlatform } from "./fakes/chat-platform.js";
 
 const target = { kind: "guild", guildId: "test-guild", channelId: "test-channel" } as const;
 const request: AgentDispatchRequest = {
@@ -112,6 +117,33 @@ describe("webhook fallback", () => {
     expect(wait).not.toHaveBeenCalled();
     expect(log).toHaveBeenCalledWith("Webhook fallback failed: primary bot primary (HTTP 404), fallback bot backup (Routine webhook returned HTTP 503)");
     expect(JSON.stringify(log.mock.calls)).not.toContain(fallbackSecret);
+  });
+
+  it("uses the current bot's fallback after rebinding a stored conversation", async () => {
+    const { dispatch, send } = setup();
+    const conversations = new SqliteRepository(new DatabaseSync(":memory:"));
+    try {
+      const previous = { ...request.conversation, botId: "third" };
+      conversations.save(previous);
+      const inbound = new HandleInboundMessageUseCase(
+        new FakeChatPlatform(), dispatch, conversations, { now: () => 10 },
+        { allowlist: { guilds: { [target.guildId]: { channelIds: [target.channelId] } }, dmUserIds: [] }, historyLimit: 0 },
+        new MultiBotRoutingUseCase({ channels: {}, roles: {}, defaultBotId: "primary" }, ["primary", "backup", "third"]),
+        () => "rebound-session",
+      );
+      send.mockResolvedValueOnce(new Response(null, { status: 404 }));
+
+      expect(await inbound.execute(request.message)).toBe("dispatched");
+      expect(send.mock.calls.map(([url]) => url)).toEqual([primaryUrl, fallbackUrl]);
+      expect(send.mock.calls[0][1]?.body).toBe(send.mock.calls[1][1]?.body);
+      expect(JSON.parse(String(send.mock.calls[1][1]?.body)).conversation).toMatchObject({
+        botId: "primary", key: previous.key, conversationId: "rebound-session",
+        target: { ...target, replyToMessageId: request.message.id },
+      });
+      expect(await conversations.find(previous.key)).toMatchObject({ botId: "primary", target });
+    } finally {
+      conversations.close();
+    }
   });
 
   it("does not bypass the fallback routine's budget", async () => {

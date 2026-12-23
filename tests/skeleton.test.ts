@@ -20,7 +20,7 @@ describe("Clean Architecture skeleton", () => {
     "@modelcontextprotocol/sdk/server/index.js",
     "hono",
     "@hono/node-server",
-    "better-sqlite3",
+    "node:sqlite",
     "node:http",
     "node:https",
     "zod",

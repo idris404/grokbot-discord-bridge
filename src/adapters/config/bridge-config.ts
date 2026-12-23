@@ -21,14 +21,14 @@ const reservedHeaders = new Set([
 const headerName = z.string().regex(/^[!#$%&'*+.^_`|~0-9a-z-]+$/i)
   .refine((value) => !reservedHeaders.has(value.toLowerCase()));
 
-const webhookUrl = z.url({ protocol: /^https?$/ }).refine((value) => {
+export const routineWebhookUrlSchema = z.url({ protocol: /^https?$/ }).refine((value) => {
   const url = new URL(value);
   const loopback = ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname);
   return !url.username && !url.password && !url.hash && (url.protocol === "https:" || loopback);
 });
 
 const webhookSchema = z.strictObject({
-  url: webhookUrl,
+  url: routineWebhookUrlSchema,
   auth: z.discriminatedUnion("type", [
     z.strictObject({ type: z.literal("none") }),
     z.strictObject({ type: z.literal("bearer"), tokenEnv: secretEnv }),
@@ -87,7 +87,7 @@ const optionalIdList = z.string().transform((value) => value.split(",").map((id)
   .pipe(z.array(discordIdSchema)).optional();
 
 const singleBotEnvSchema = z.object({
-  ROUTINE_WEBHOOK_URL: webhookUrl,
+  ROUTINE_WEBHOOK_URL: routineWebhookUrlSchema,
   ROUTINE_WEBHOOK_SECRET: z.string().refine((value) => Boolean(value.trim()) && !value.startsWith("replace-with-")),
   DISCORD_GUILD_IDS: optionalIdList,
   DISCORD_CHANNEL_IDS: optionalIdList,

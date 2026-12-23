@@ -1,0 +1,84 @@
+#!/usr/bin/env node
+import { loadEnvFile } from "node:process";
+import { createInterface } from "node:readline";
+import { Writable } from "node:stream";
+import { ConfigurationError } from "../adapters/config/configuration-error.js";
+import { createInviteUrl } from "../adapters/discord/invite-url.js";
+import { runDoctor } from "./cli/doctor.js";
+import { runInit } from "./cli/init.js";
+
+const usage = "Usage: grokbot-discord-bridge <start | invite-url [appId] | init | doctor [--public-url URL]>";
+
+function loadOptionalEnv() {
+  try {
+    loadEnvFile(".env");
+  } catch (error) {
+    if (error instanceof Error && "code" in error && error.code === "ENOENT") return;
+    throw new ConfigurationError("Could not read .env. Check that the file is readable.");
+  }
+}
+
+async function interactiveInit() {
+  const output = new Writable({ write(_chunk, _encoding, done) { done(); } });
+  const reader = createInterface({ input: process.stdin, output, terminal: Boolean(process.stdin.isTTY) });
+  if (process.stdin.isTTY) console.log("Input is hidden while you type. Press Enter to submit each answer.");
+  const lines = reader[Symbol.asyncIterator]();
+  try {
+    await runInit({
+      print: (line) => console.log(line),
+      async ask(prompt) {
+        process.stdout.write(prompt);
+        const line = await lines.next();
+        process.stdout.write("\n");
+        if (line.done) throw new ConfigurationError("Input ended before setup was complete.");
+        return line.value;
+      },
+    }, fetch);
+  } finally {
+    reader.close();
+  }
+}
+
+async function main([command, ...args]: string[]) {
+  switch (command) {
+    case undefined:
+    case "--help":
+    case "-h":
+      console.log(usage);
+      return;
+    case "init":
+      if (args.length) throw new ConfigurationError(usage);
+      await interactiveInit();
+      return;
+    case "start":
+      if (args.length) throw new ConfigurationError(usage);
+      loadOptionalEnv();
+      await import("./run.js");
+      return;
+    case "invite-url":
+      if (args.length > 1) throw new ConfigurationError(usage);
+      loadOptionalEnv();
+      try {
+        console.log(createInviteUrl(args[0] ?? process.env.DISCORD_APPLICATION_ID));
+      } catch {
+        throw new ConfigurationError("Provide a valid Discord application ID as an argument or DISCORD_APPLICATION_ID.");
+      }
+      return;
+    case "doctor":
+      if (args.length && (args.length !== 2 || args[0] !== "--public-url" || !args[1]?.trim())) {
+        throw new ConfigurationError(usage);
+      }
+      loadOptionalEnv();
+      process.exitCode = await runDoctor(process.env, fetch, console.log, args[1]);
+      return;
+    default:
+      throw new ConfigurationError(usage);
+  }
+}
+
+try {
+  await main(process.argv.slice(2));
+} catch (error) {
+  console.error(error instanceof ConfigurationError ? error.message : "Command failed. Check input, network access, and .env permissions.");
+  process.exitCode = 1;
+}

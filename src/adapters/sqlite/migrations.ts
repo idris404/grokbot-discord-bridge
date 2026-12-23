@@ -1,4 +1,5 @@
-import type Database from "better-sqlite3";
+import type { DatabaseSync } from "node:sqlite";
+import { immediateTransaction } from "./transaction.js";
 
 const migrations = [
   `
@@ -33,14 +34,14 @@ const migrations = [
   `,
 ];
 
-export function migrate(database: Database.Database): void {
-  database.pragma("foreign_keys = ON");
-  database.transaction(() => {
-    const version = Number(database.pragma("user_version", { simple: true }));
-    if (version < 0 || version > migrations.length) throw new Error("Unsupported bridge database schema version");
+export function migrate(database: DatabaseSync): void {
+  database.exec("PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000;");
+  immediateTransaction(database, () => {
+    const version = Number(database.prepare("PRAGMA user_version").get()?.user_version);
+    if (!Number.isInteger(version) || version < 0 || version > migrations.length) throw new Error("Unsupported bridge database schema version");
     for (let index = version; index < migrations.length; index++) {
       database.exec(migrations[index]);
-      database.pragma(`user_version = ${index + 1}`);
+      database.exec(`PRAGMA user_version = ${index + 1}`);
     }
-  }).immediate();
+  });
 }

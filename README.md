@@ -32,6 +32,47 @@ guild specifies role IDs, the sender must have one of those roles. DMs require
 an allowed user ID. Channel routes take precedence over role routes, followed
 by the default bot. Conversation mappings persist in SQLite.
 
+## Run with Docker Compose
+
+Install Docker with the Compose plugin. Copy `.env.example` to `.env` and
+`bots.config.example.json` to `bots.config.json`, then fill in the bridge
+secrets, Discord allowlists, and your routine webhook URL. Keep both local
+configuration files out of Git.
+
+```sh
+docker compose up --build -d bridge
+curl -fsS http://127.0.0.1:3030/healthz
+```
+
+The host publishes MCP on loopback. Inside Compose, the bridge listens on
+port 3030 and stores its database at `/data/bridge.sqlite` on the `bridge-data`
+volume. The health endpoint becomes available after Discord Gateway starts.
+
+For a temporary test URL, use the quick tunnel and look for the
+`trycloudflare.com` URL in its logs.
+
+```sh
+docker compose --profile quick-tunnel up -d --build
+docker compose logs -f cloudflared-quick
+```
+
+For a stable hostname, create a remotely managed Cloudflare Tunnel, set its
+published application's origin to `http://bridge:3030`, and put the connector
+token in `CLOUDFLARED_TUNNEL_TOKEN` in your local `.env`.
+
+```sh
+docker compose --profile named-tunnel up -d --build
+docker compose logs -f cloudflared-named
+```
+
+Use one tunnel profile at a time. Point the Grok Bot connector to
+`https://<tunnel-host>/mcp` and pass the bridge's `MCP_BEARER_TOKEN` as a
+Bearer header. The tunnel publishes `/healthz` along with the authenticated
+MCP endpoint. Behind cloudflared, the bridge's socket peer is the connector
+container. Apply client IP rules at the proxy if you need that restriction.
+Stop the stack with its active profile, for example
+`docker compose --profile quick-tunnel down`, to retain the SQLite volume.
+
 ## MCP server
 
 Set `MCP_BEARER_TOKEN` to a separate random secret of at least 32 characters.

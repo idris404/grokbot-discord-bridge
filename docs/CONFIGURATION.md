@@ -45,6 +45,12 @@ Use [the example bots config](../bots.config.example.json) to set:
 - `historyLimit` for the number of prior guild messages to include (default 30, range 0–99) and `userCooldownMs` for the dispatch cooldown (default 3000).
 - `recapLimit` for the number of prior exchanges from the same conversation (default 10, range 0–99). Set it to `0` to stop collecting and sending recap. The environment-only equivalent is `RECAP_LIMIT`.
 
+#### Multi-message replies
+
+`discord_reply.content` accepts a single nonblank string (up to 20,000 characters, chunked as before) or an array of 1–5 nonblank strings. Each array item must fit in one Discord message (2,000 UTF-16 code units including any closing code fence). The bridge validates the full list first. Only the first message uses `replyToMessageId` or legacy `messageId`. A deleted origin falls back to a normal post. A conversation key alone sends all items without a reference.
+
+`conversation.replyDelayMs` sets the pause between list items in JSON (default 600, integer 0–5000). Each send rechecks access to the same destination. Delivery stops on the first failure. Already delivered messages remain visible. Check history before retrying because replaying a tool call can duplicate messages. Recap and the optional check mark record success only after the entire list is delivered.
+
 #### Typing and automatic reactions
 
 The bridge refreshes typing every 8 seconds in the reply destination. Set `conversation.typingTimeoutSeconds` in JSON to bound the wait (default 120, integer 1–600). The bridge stops refreshing on successful `discord_reply`, failed routine dispatch, timeout or shutdown. Discord clears the last indicator on its own. Requests in one channel share a refresh timer. Include the message ID for precise matching. With only a conversation key, a reply acknowledges the oldest pending request in that conversation.

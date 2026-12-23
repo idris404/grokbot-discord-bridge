@@ -1,0 +1,43 @@
+x-cloudflared: &cloudflared
+  image: cloudflare/cloudflared:latest
+  depends_on:
+    bridge:
+      condition: service_healthy
+
+services:
+  bridge:
+    build: .
+    init: true
+    env_file: .env
+    environment:
+      BOTS_CONFIG_PATH: /app/bots.config.json
+      SQLITE_PATH: /data/bridge.sqlite
+      MCP_HOST: 0.0.0.0
+      MCP_PORT: "3030"
+      CLOUDFLARED_TUNNEL_TOKEN: ""
+    ports:
+      - "127.0.0.1:3030:3030"
+    volumes:
+      - ./bots.config.json:/app/bots.config.json:ro
+      - bridge-data:/data
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3030/healthz').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))"]
+      interval: 30s
+      timeout: 5s
+      start_period: 30s
+      retries: 3
+    restart: unless-stopped
+
+  cloudflared-quick:
+    <<: *cloudflared
+    profiles: [quick-tunnel]
+    command: ["tunnel", "--no-autoupdate", "--url", "http://bridge:3030"]
+
+  cloudflared-named:
+    <<: *cloudflared
+    profiles: [named-tunnel]
+    command: ["tunnel", "--no-autoupdate", "run", "--token", "${CLOUDFLARED_TUNNEL_TOKEN:-}"]
+    restart: unless-stopped
+
+volumes:
+  bridge-data:

@@ -13,6 +13,7 @@ interface ConversationColumns extends Record<string, SQLOutputValue> {
   userId: string;
   channelId: string;
   historySince: number | null;
+  bindingMode: "routed" | "explicit";
 }
 
 type ConversationRow = ConversationColumns & (
@@ -23,16 +24,20 @@ type ConversationRow = ConversationColumns & (
 const columns = `
   conversation_key AS key, conversation_id AS conversationId, bot_id AS botId, user_id AS userId,
   channel_id AS channelId, kind, guild_id AS guildId, parent_channel_id AS parentChannelId,
-  history_since AS historySince
+  history_since AS historySince, binding_mode AS bindingMode
 `;
 
 function toConversation(row: ConversationRow | undefined): Conversation | undefined {
   if (!row) return undefined;
-  const { key, conversationId, botId, userId, channelId, kind, guildId, parentChannelId, historySince } = row;
+  const { key, conversationId, botId, userId, channelId, kind, guildId, parentChannelId, historySince, bindingMode } = row;
   const target = kind === "dm"
     ? { kind, channelId, userId }
     : { kind, channelId, guildId, ...(parentChannelId === null ? {} : { parentChannelId }) };
-  return { key, conversationId, botId, userId, target, ...(historySince === null ? {} : { historySince }) };
+  return {
+    key, conversationId, botId, userId, target,
+    ...(historySince === null ? {} : { historySince }),
+    ...(bindingMode === "explicit" ? { bindingMode } : {}),
+  };
 }
 
 export class SqliteRepository implements ConversationRepositoryPort, ConversationExchangeRepositoryPort {
@@ -75,13 +80,35 @@ export class SqliteRepository implements ConversationRepositoryPort, Conversatio
     return this.read(key);
   }
 
-  async findThreadConversation(channelId: string, userId: string): Promise<Conversation | undefined> {
-    const matches = this.database.prepare(`
-      SELECT ${columns} FROM conversations
-      WHERE channel_id = ? AND user_id = ? AND kind = 'guild' AND parent_channel_id IS NOT NULL
-      LIMIT 2
-    `).all(channelId, userId);
-    return matches.length === 1 ? toConversation(matches[0] as ConversationRow) : undefined;
+  async listByTarget(channelId: string, userId: string): Promise<Conversation[]> {
+    const rows = this.database.prepare(`
+      SELECT ${columns} FROM conversations WHERE channel_id = ? AND user_id = ?
+    `).all(channelId, userId) as ConversationRow[];
+    return rows.map((row) => toConversation(row)!);
+  }
+
+  async bind(key: string, botId: string, explicit: boolean, newId: () => string): Promise<Conversation> {
+    return immediateTransaction(this.database, () => {
+      const current = this.read(key);
+      if (!current) throw new Error("Cannot bind a missing conversation");
+      const selected = this.readByTarget(current.target.channelId, current.userId, botId) ?? current;
+      if (explicit || current.bindingMode === "explicit") {
+        this.database.prepare(`
+          UPDATE conversations SET binding_mode = 'routed'
+          WHERE channel_id = ? AND user_id = ? AND binding_mode = 'explicit' AND conversation_key != ?
+        `).run(selected.target.channelId, selected.userId, selected.key);
+      }
+      const updated: Conversation = {
+        ...selected, botId,
+        bindingMode: explicit ? "explicit" : undefined,
+        conversationId: selected.botId === botId ? selected.conversationId : newId(),
+      };
+      this.save(updated);
+      if (selected.botId !== botId) {
+        this.database.prepare("DELETE FROM conversation_exchanges WHERE conversation_key = ?").run(updated.key);
+      }
+      return this.read(updated.key)!;
+    });
   }
 
   async findByTarget(channelId: string, userId: string, botId: string): Promise<Conversation | undefined> {
@@ -117,19 +144,20 @@ export class SqliteRepository implements ConversationRepositoryPort, Conversatio
   }
 
   save(conversation: Conversation): void {
-    const { key, conversationId, botId, userId, target, historySince } = conversation;
+    const { key, conversationId, botId, userId, target, historySince, bindingMode } = conversation;
     if (target.kind === "dm" && target.userId !== userId) throw new Error("DM conversation recipient does not match its user");
     this.database.prepare(`
       INSERT INTO conversations (conversation_key, conversation_id, bot_id, user_id, channel_id, kind,
-                                 guild_id, parent_channel_id, history_since)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                                 guild_id, parent_channel_id, history_since, binding_mode)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT (conversation_key) DO UPDATE SET
         conversation_id = excluded.conversation_id, bot_id = excluded.bot_id, user_id = excluded.user_id,
         channel_id = excluded.channel_id, kind = excluded.kind, guild_id = excluded.guild_id,
-        parent_channel_id = excluded.parent_channel_id, history_since = excluded.history_since
+        parent_channel_id = excluded.parent_channel_id, history_since = excluded.history_since,
+        binding_mode = excluded.binding_mode
     `).run(key, conversationId, botId, userId, target.channelId, target.kind,
       target.kind === "guild" ? target.guildId : null,
-      target.kind === "guild" ? target.parentChannelId ?? null : null, historySince ?? null);
+      target.kind === "guild" ? target.parentChannelId ?? null : null, historySince ?? null, bindingMode ?? "routed");
   }
 
   delete(key: string): boolean {

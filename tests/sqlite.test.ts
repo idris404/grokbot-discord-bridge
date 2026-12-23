@@ -133,13 +133,38 @@ describe("SQLite reminders and migrations", () => {
     const database = new DatabaseSync(":memory:");
     const original = setup(database);
     original.save(conversation);
-    database.exec("DROP TABLE conversation_exchanges; DROP TABLE reminders; PRAGMA user_version = 1;");
+    database.exec("DROP TABLE conversation_exchanges; DROP TABLE reminders; ALTER TABLE conversations DROP COLUMN binding_mode; PRAGMA user_version = 1;");
     migrate(database);
-    expect(database.prepare("PRAGMA user_version").get()?.user_version).toBe(3);
+    expect(database.prepare("PRAGMA user_version").get()?.user_version).toBe(4);
     expect(await original.find(conversation.key)).toEqual(conversation);
     original.saveReminder(reminder);
     migrate(database);
     expect(original.listReminders(conversation.key)).toEqual([reminder]);
+  });
+
+  it("initializes a fresh database through version 4 with routed bindings and recap storage", async () => {
+    const database = new DatabaseSync(":memory:");
+    const repository = setup(database);
+    expect(database.prepare("PRAGMA user_version").get()?.user_version).toBe(4);
+    expect(database.prepare("SELECT name FROM sqlite_master WHERE name = 'conversation_exchanges'").get()?.name)
+      .toBe("conversation_exchanges");
+    repository.save(conversation);
+    expect(database.prepare("SELECT binding_mode FROM conversations").get()?.binding_mode).toBe("routed");
+    expect(await repository.find(conversation.key)).toEqual(conversation);
+    expect(repository.recordExchange(conversation, { id: "m1", authorId: "user", content: "first", createdAt: 1 }, 10)).toEqual([]);
+  });
+
+  it("upgrades routing schema v3 to v4 without changing explicit bindings", async () => {
+    const database = new DatabaseSync(":memory:");
+    const repository = setup(database);
+    const explicit = { ...conversation, bindingMode: "explicit" } as const;
+    repository.save(explicit);
+    database.exec("DROP TABLE conversation_exchanges; PRAGMA user_version = 3;");
+
+    migrate(database);
+    expect(database.prepare("PRAGMA user_version").get()?.user_version).toBe(4);
+    expect(await repository.find(conversation.key)).toEqual(explicit);
+    expect(repository.recordExchange(explicit, { id: "m1", authorId: "user", content: "first", createdAt: 1 }, 10)).toEqual([]);
   });
 
   it("rolls back a failed migration without leaving a partial schema or bumped version", () => {
@@ -161,7 +186,7 @@ describe("SQLite reminders and migrations", () => {
     expect(database.isOpen).toBe(false);
   });
 
-  it("upgrades a version 2 file and preserves conversations, reminders and recap across reopens", async () => {
+  it("upgrades a version 2 file through v3 and v4 and preserves conversations, reminders and recap across reopens", async () => {
     const directory = mkdtempSync(join(tmpdir(), "grokbot-sqlite-"));
     const path = join(directory, "data", "bridge.sqlite");
     try {
@@ -173,7 +198,7 @@ describe("SQLite reminders and migrations", () => {
         first.close();
       }
       const legacy = new DatabaseSync(path);
-      legacy.exec("DROP TABLE conversation_exchanges; PRAGMA user_version = 2;");
+      legacy.exec("DROP TABLE conversation_exchanges; ALTER TABLE conversations DROP COLUMN binding_mode; PRAGMA user_version = 2;");
       legacy.close();
 
       const second = SqliteRepository.open(path);
@@ -184,6 +209,15 @@ describe("SQLite reminders and migrations", () => {
         second.markExchangeReplied("thread", "m1", 2);
       } finally {
         second.close();
+      }
+      const upgraded = new DatabaseSync(path);
+      try {
+        expect(upgraded.prepare("PRAGMA user_version").get()?.user_version).toBe(4);
+        expect(upgraded.prepare("SELECT binding_mode FROM conversations").get()?.binding_mode).toBe("routed");
+        expect(upgraded.prepare("SELECT name FROM sqlite_master WHERE name = 'conversation_exchanges'").get()?.name)
+          .toBe("conversation_exchanges");
+      } finally {
+        upgraded.close();
       }
       const third = SqliteRepository.open(path);
       try {

@@ -5,6 +5,7 @@ export interface Conversation {
   conversationId: string;
   historySince?: number;
   botId: string;
+  bindingMode?: "explicit";
   userId: string;
   target: ChatLocation;
 }

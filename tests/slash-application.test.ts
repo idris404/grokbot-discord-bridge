@@ -34,7 +34,7 @@ function setup() {
   return {
     chat, conversations, dispatch,
     ask: new AskUseCase(inbound),
-    remind: new RemindUseCase(inbound, conversations, routing, gateway, allowlist, clock),
+    remind: new RemindUseCase(inbound, gateway, allowlist, clock),
     rotate: new RotateConversationUseCase(conversations, routing, allowlist, clock, newId),
     status: new StatusUseCase(conversations, routing, gateway, allowlist),
   };

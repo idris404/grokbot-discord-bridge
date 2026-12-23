@@ -99,7 +99,7 @@ For a local single-bot setup, create `.env` if you do not already have one:
 test -e .env || cp .env.example .env
 ```
 
-Set `DISCORD_BOT_TOKEN`, `ROUTINE_WEBHOOK_URL`, `ROUTINE_WEBHOOK_SECRET`, and `MCP_BEARER_TOKEN`. Set both `DISCORD_GUILD_ID` and `DISCORD_CHANNEL_ID` for guild mentions, or `DISCORD_DM_USER_ID` to allow a DM user. The comma-separated plural forms `DISCORD_GUILD_IDS`, `DISCORD_CHANNEL_IDS`, and `DISCORD_DM_USER_IDS` take precedence over their singular forms. The channel list applies to each listed guild. Omitted allowlists deny access. Set `DISCORD_REPLY_MODE=thread` to opt into thread replies. The default is `inline`.
+Set `DISCORD_BOT_TOKEN`, `ROUTINE_WEBHOOK_URL`, `ROUTINE_WEBHOOK_SECRET`, and `MCP_BEARER_TOKEN`. Set both `DISCORD_GUILD_ID` and `DISCORD_CHANNEL_ID` for guild mentions, or `DISCORD_DM_USER_ID` to allow a DM user. The comma-separated plural forms `DISCORD_GUILD_IDS`, `DISCORD_CHANNEL_IDS`, and `DISCORD_DM_USER_IDS` take precedence over their singular forms. The channel list applies to each listed guild. Omitted allowlists deny access in environment-only mode. Use `bots.config.json` for guild-wide channel access. Set `DISCORD_REPLY_MODE=thread` to opt into thread replies. The default is `inline`.
 
 The single bot is named `primary`. It sends the routine secret as a Bearer credential and uses the `message`, `history`, and `conversation` payload fields, with `recap` when prior exchanges exist. Set `RECAP_LIMIT=0` to disable recap in environment-only mode. `GROK_WEBHOOK_URL` and `GROK_WEBHOOK_TOKEN` are fallback aliases for the canonical webhook variables.
 
@@ -128,12 +128,29 @@ An existing `bots.config.json` or file selected by `BOTS_CONFIG_PATH` takes prec
 
 Use [the example bots config](bots.config.example.json) to set:
 
-- `allowlist.guilds` entries with `channelIds` and optional `roleIds`. A supplied role list requires a match. An empty role list denies all guild senders. Threads inherit their parent channel for the allowlist. Add the test account to `allowlist.dmUserIds` for direct and proactive DMs.
-- `routing.channels`, `routing.roles`, and `routing.defaultBotId`. For a new conversation, an explicit `/ask bot:<name>` wins, followed by channel, configured role, and default. An existing unambiguous thread can reuse its bot. Every route must reference a configured bot.
+- `allowlist.guilds` entries with optional `channelIds` and `roleIds`. Set `channelIds` to `"*"` or omit it to allow every channel and thread in that guild. An array allows only listed channels and threads whose parent is listed. An empty array denies every channel and thread. A supplied role list requires a match. An empty role list denies all guild senders. Add the test account to `allowlist.dmUserIds` for direct and proactive DMs.
+- `routing.channels`, `routing.roles`, and `routing.defaultBotId`. For a new conversation, an explicit `/ask bot:<name>` wins, followed by channel, configured role, and default. Routed conversations follow the current channel or default route. A bot selected explicitly, including by a matching role route, stays bound to its destination while that bot is configured. Every route must reference a configured bot.
 - `bots.<name>.webhook` with your routine URL, auth mode, payload field names, and optional timeout and retry overrides. Use the same `routineId` for bots that share an upstream routine. It defaults to the bot name.
+- `bots.<name>.fallbackBotId` optionally names a different configured bot for a single webhook attempt if primary delivery fails. See the [fallback example](docs/MULTI-BOT.md#optional-webhook-fallback).
 - `bots.<name>.replyMode` controls guild channel mentions. The default `"inline"` replies to the triggering message in the channel. Set `"thread"` to create or reuse a thread. Existing configs can omit this field.
 - `historyLimit` for the number of prior guild messages to include (default 10, range 0–99) and `userCooldownMs` for the dispatch cooldown (default 3000).
 - `recapLimit` for the number of prior exchanges from the same conversation (default 10, range 0–99). Set it to `0` to stop collecting and sending recap. The environment-only equivalent is `RECAP_LIMIT`.
+
+This `allowlist` example uses placeholder IDs and shows both guild-wide forms, a channel-specific entry, and an entry that denies every channel.
+
+```json
+{
+  "allowlist": {
+    "dmUserIds": [],
+    "guilds": {
+      "100000000000000002": { "channelIds": "*" },
+      "100000000000000004": {},
+      "100000000000000005": { "channelIds": ["100000000000000003"] },
+      "100000000000000006": { "channelIds": [] }
+    }
+  }
+}
+```
 
 The bridge registers `/ask`, `/remind`, `/new`, and `/status` at startup. To run registration on its own, set `DISCORD_APPLICATION_ID` and `DISCORD_BOT_TOKEN` in the shell or local `.env`, then run:
 

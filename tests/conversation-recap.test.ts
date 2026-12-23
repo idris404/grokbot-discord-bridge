@@ -36,7 +36,7 @@ function setup(recapLimit: number, messageField = "message", userCooldownMs = 0)
   const gateway = new DispatchRoutineUseCase(
     new RoutineWebhookGateway(config.bots, {}, clock, send), clock,
     new SlidingWindowRateLimit(config.userCooldownMs), new Map([["primary", "routine"]]),
-    { repository, limit: config.recapLimit },
+    undefined, { repository, limit: config.recapLimit },
   );
   const inbound = new HandleInboundMessageUseCase(
     chat, gateway, repository, clock, config, new MultiBotRoutingUseCase(config.routing, ["primary"]), () => "session",

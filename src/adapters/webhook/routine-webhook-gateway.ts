@@ -1,6 +1,6 @@
 import { createHash, createHmac } from "node:crypto";
 import { setTimeout as sleep } from "node:timers/promises";
-import type { AgentDispatchRequest, AgentGatewayPort, ClockPort } from "../../application/index.js";
+import { RoutineDeliveryError, type AgentDispatchRequest, type ClockPort, type RoutineWebhookPort } from "../../application/index.js";
 import type { RoutineWebhookConfig } from "../config/bridge-config.js";
 
 function retryAfterMs(value: string | null, now: number): number {
@@ -39,7 +39,7 @@ function prepareAuth(
   return (headers) => headers.set(name, value);
 }
 
-export class RoutineWebhookGateway implements AgentGatewayPort {
+export class RoutineWebhookGateway implements RoutineWebhookPort {
   private readonly routes: ReadonlyMap<string, {
     webhook: RoutineWebhookConfig;
     applyAuth: ReturnType<typeof prepareAuth>;
@@ -57,13 +57,16 @@ export class RoutineWebhookGateway implements AgentGatewayPort {
     ]));
   }
 
-  async dispatch(request: AgentDispatchRequest): Promise<void> {
+  async dispatch(request: AgentDispatchRequest, fallbackBotId?: string): Promise<void> {
     const { conversation, message, history, recap, reminder, replyToMessageId } = request;
     const route = this.routes.get(conversation.botId);
     if (!route) throw new Error("No webhook configured for this bot");
 
-    const { webhook, applyAuth } = route;
-    const { payload } = webhook;
+    const { payload } = route.webhook;
+    const destination = fallbackBotId === undefined ? route : this.routes.get(fallbackBotId);
+    if (!destination) throw new Error("No webhook configured for fallback bot");
+    const { webhook, applyAuth } = destination;
+    const maxRetries = fallbackBotId === undefined ? webhook.maxRetries : 0;
     const fields = [payload.message, payload.context, payload.conversation];
     const attachmentsField = payload.attachments ?? (fields.includes("attachments") ? "_attachments" : "attachments");
     const recapField = [...fields, attachmentsField].includes("recap") ? "_recap" : "recap";
@@ -86,20 +89,21 @@ export class RoutineWebhookGateway implements AgentGatewayPort {
 
     for (let attempt = 0; ; attempt++) {
       let response: Response;
+      const signal = AbortSignal.timeout(webhook.timeoutMs);
       try {
         response = await this.send(webhook.url, {
-          method: "POST", headers, body, redirect: "error", signal: AbortSignal.timeout(webhook.timeoutMs),
+          method: "POST", headers, body, redirect: "error", signal,
         });
       } catch {
         // Fetch errors can include the endpoint and credentials.
-        throw new Error("Routine webhook request failed or timed out");
+        throw new RoutineDeliveryError(signal.aborted ? "timeout" : "network");
       }
 
       void response.body?.cancel().catch(() => {});
       if (response.ok) return;
-      const failure = new Error(`Routine webhook returned HTTP ${response.status}`);
+      const failure = new RoutineDeliveryError(response.status);
       const retryable = response.status === 429 || (response.status >= 500 && response.status <= 599);
-      if (!retryable || attempt >= webhook.maxRetries) throw failure;
+      if (!retryable || attempt >= maxRetries) throw failure;
 
       const backoff = Math.min(webhook.maxRetryDelayMs, webhook.initialRetryDelayMs * 2 ** attempt);
       const advised = retryAfterMs(response.headers.get("retry-after"), this.clock.now());

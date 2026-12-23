@@ -5,9 +5,18 @@ import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { serve } from "@hono/node-server";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, expect, it } from "vitest";
+import { parseMcpEnv } from "../src/adapters/config/mcp-config.js";
+import { InMemoryConversationRepository } from "../src/adapters/in-memory/conversation-repository.js";
 import { createMcpApp } from "../src/adapters/mcp/http-server.js";
+import {
+  AddReactionUseCase, AuthorizeOutboundTarget, FetchHistoryUseCase,
+  SendFileUseCase, SendProactiveMessageUseCase, SendReplyUseCase, TriggerTypingUseCase,
+} from "../src/application/index.js";
+import { FakeChatPlatform } from "./fakes/chat-platform.js";
+import { probeStdio } from "../src/main/cli/doctor-stdio.js";
 
+const cli = ["--import", createRequire(import.meta.url).resolve("tsx"), resolve("src/main/cli.ts")];
 const token = "synthetic-stdio-only-credential-for-tests";
 const initialize = {
   jsonrpc: "2.0", id: 1, method: "initialize",
@@ -20,7 +29,7 @@ beforeEach(async () => { cwd = await mkdtemp(join(tmpdir(), "bridge-stdio-")); }
 afterEach(async () => { await rm(cwd, { recursive: true, force: true }); });
 
 async function run(env: NodeJS.ProcessEnv, messages: object[] = [initialize]) {
-  const args = ["--import", createRequire(import.meta.url).resolve("tsx"), resolve("src/main/cli.ts"), "mcp-stdio"];
+  const args = [...cli, "mcp-stdio"];
   const child = spawn(process.execPath, args, { cwd, env, timeout: 8_000 });
   let stdout = "";
   let stderr = "";
@@ -40,11 +49,21 @@ async function listen(handler: (request: Request) => Response | Promise<Response
   return { port: String(address.port), close: () => server.close() };
 }
 
-it("forwards authenticated initialize and tools/list with their original IDs and exits on EOF", async () => {
-  const app = createMcpApp({ bearerToken: token }, {
-    reply: { execute: vi.fn() }, send: { execute: vi.fn() }, sendFile: { execute: vi.fn() },
-    history: { execute: vi.fn() }, react: { execute: vi.fn() }, typing: { execute: vi.fn() },
+function testBridge() {
+  const chat = new FakeChatPlatform();
+  const access = new AuthorizeOutboundTarget(chat, new InMemoryConversationRepository(), { dmUserIds: [], guilds: {} });
+  return createMcpApp({ bearerToken: token }, {
+    reply: new SendReplyUseCase(chat, access),
+    send: new SendProactiveMessageUseCase(chat, access),
+    sendFile: new SendFileUseCase(chat, access),
+    history: new FetchHistoryUseCase(chat, access),
+    react: new AddReactionUseCase(chat, access),
+    typing: new TriggerTypingUseCase(chat, access),
   });
+}
+
+it("forwards authenticated initialize and tools/list with their original IDs and exits on EOF", async () => {
+  const app = testBridge();
   const headers: (string | null)[] = [];
   const server = await listen((request) => {
     headers.push(request.headers.get("authorization"));
@@ -94,4 +113,29 @@ it("fails safely when the bridge is unreachable", async () => {
 it("refuses a remote listener before sending the bearer", async () => {
   const result = await run({ MCP_HOST: "bridge.example.invalid", MCP_BEARER_TOKEN: token });
   expect(result).toMatchObject({ code: 1, stdout: "", stderr: expect.stringContaining("MCP_HOST") });
+});
+
+it("runs the doctor probe through the CLI and discovers the bridge tools", async () => {
+  const app = testBridge();
+  const methods: string[] = [];
+  const server = await listen(async (request) => {
+    if (request.method === "POST") methods.push((await request.clone().json()).method);
+    return app.fetch(request);
+  });
+  try {
+    const config = parseMcpEnv({ MCP_PORT: server.port, MCP_BEARER_TOKEN: token });
+    expect(await probeStdio(config, cwd, cli)).toBe("pass");
+    expect(methods).toContain("initialize");
+    expect(methods).toContain("tools/list");
+    expect(methods).not.toContain("tools/call");
+    expect(await probeStdio({ ...config, MCP_BEARER_TOKEN: token + "-wrong" }, cwd, cli)).toBe("failed");
+  } finally {
+    server.close();
+  }
+}, 20_000);
+
+it("times out and closes a child that never answers initialize", async () => {
+  const config = parseMcpEnv({ MCP_BEARER_TOKEN: token });
+  const stalled = ["-e", "process.stdin.resume()"];
+  expect(await probeStdio(config, cwd, stalled, 150)).toBe("timeout");
 });

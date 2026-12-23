@@ -36,11 +36,45 @@ CI runs ESLint's `no-restricted-imports` rules on the domain and application lay
 - SQLite keeps conversation mappings and reminder metadata across restarts. `/new` keeps the Discord destination and MCP key stable while subsequent prompts omit history from before the reset.
 - The routine can reply, send a proactive DM or channel message, fetch history, show typing, react, or upload a file through MCP.
 
-## 1. Create and install a Discord app
+## Setup wizard and diagnostics
+
+From a checkout, use Node 24 or later:
+
+```sh
+npm ci
+npm run build
+node dist/main/cli.js init
+```
+
+The packaged CLI exposes the same commands as `grokbot-discord-bridge init`,
+`grokbot-discord-bridge start`, `grokbot-discord-bridge invite-url [appId]`,
+and `grokbot-discord-bridge doctor`. The bridge uses Node's built-in SQLite
+driver and can reopen existing bridge databases.
+
+Create a Discord application and copy the Bot token from its **Bot** page
+before running `init`. The wizard hides typed input and checks the token and
+Message Content Intent. It prints an invite link and lets you pick a server and
+text or announcement channel. It creates `.env` with mode 600 and stops if that
+file already exists. Copy the generated MCP token from `.env`. You can fill in
+the routine webhook settings and public URL later. If a bots JSON config
+already exists, it still takes precedence over the wizard's allowlist and
+webhook settings.
+
+Once the bridge is running, run `node dist/main/cli.js doctor`. The checklist
+checks Discord configuration and access, the local health endpoint, and
+webhook reachability via HEAD. It exits with status 1 when a required check
+fails. Set `PUBLIC_BASE_URL` in `.env` or run
+`node dist/main/cli.js doctor --public-url https://bridge.example.invalid` to
+also test public health and confirm that the public MCP endpoint returns 401
+without authorization. The webhook probe sends no credentials and never
+triggers a routine with POST. Missing thread permissions are warnings in
+inline-only mode.
+
+## 1. Create and install a Discord app manually
 
 1. Create an application in the [Discord Developer Portal](https://discord.com/developers/applications). Copy the **Application ID** and get the **Bot token** from the app's Bot settings. Use a test server and an account that can install the app there. [Discord application setup](https://docs.discord.com/developers/quick-start/getting-started)
 2. Enable **Message Content Intent** on the Bot page. The bridge requests the Guilds, Guild Messages, Direct Messages, and Message Content Gateway intents. [Discord Gateway intent settings](https://docs.discord.com/developers/events/gateway#privileged-intents)
-3. With Node 22.13 or later on the Node 22 line, install dependencies and generate the server invite. Replace the sample application ID with yours.
+3. With Node 24 or later, install dependencies and generate the server invite. Replace the sample application ID with yours.
 
    ```sh
    node --version
@@ -192,7 +226,7 @@ npm run build
 npm start
 ```
 
-Or use Docker Compose with its non-root Node 22 image and persistent `bridge-data` volume:
+Or use Docker Compose with its non-root Node 24 image and persistent `bridge-data` volume:
 
 ```sh
 docker compose up --build -d bridge

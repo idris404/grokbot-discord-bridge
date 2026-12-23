@@ -6,7 +6,7 @@ The built composition root has been exercised on loopback with a fake Discord Ga
 
 ## Install
 
-Use Node 22.13 or later on the Node 22 line. Use a test guild and channel with synthetic messages.
+Use Node 24 or later. Use a test guild and channel with synthetic messages.
 
 ```sh
 git fetch origin

@@ -332,7 +332,14 @@ describe("SQLite reminders and migrations", () => {
           ]);
         }
         const issued = upgraded.saveDmPairingCode("100000000000000077", 1_000, 601_000, () => "UPGR55");
-        expect(upgraded.findPendingDmPairing("100000000000000077")).toEqual(issued);
+        const pending = upgraded.findPendingDmPairing("100000000000000077");
+        expect(pending).toEqual({
+          codeHash: issued.codeHash,
+          userId: issued.userId,
+          createdAt: issued.createdAt,
+          expiresAt: issued.expiresAt,
+        });
+        expect(pending && "code" in pending).toBe(false);
         expect(upgraded.approveDmPairing("upgr55", 2_000)).toEqual({
           status: "approved", userId: "100000000000000077", approvedAt: 2_000,
         });
@@ -345,6 +352,10 @@ describe("SQLite reminders and migrations", () => {
       const checkDb = new DatabaseSync(path);
       try {
         expect(checkDb.prepare("PRAGMA user_version").get()?.user_version).toBe(5);
+        migrate(checkDb);
+        expect(checkDb.prepare("PRAGMA user_version").get()?.user_version).toBe(5);
+        expect(checkDb.prepare("SELECT user_id FROM dm_allowlist WHERE user_id = ?").get("100000000000000077")?.user_id)
+          .toBe("100000000000000077");
       } finally {
         checkDb.close();
       }

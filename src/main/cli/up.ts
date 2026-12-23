@@ -110,10 +110,19 @@ async function resolveBridgeEntry(
   return packagedEntry;
 }
 
-export async function runUp(options: UpOptions = {}): Promise<number> {
-  const root = resolve(options.directory ?? ".");
-  const packagedEntry = options.packagedEntryPath ?? fileURLToPath(new URL("../run.js", import.meta.url));
-  const env = options.env ?? process.env;
+interface SupervisionOptions extends UpOptions {
+  name: string;
+  spawnTask: () => SupervisedChild;
+  prepare?: () => Promise<void>;
+  stop?: AbortSignal;
+  health?: (signal: AbortSignal) => Promise<boolean>;
+  healthIntervalMs?: number;
+  restartOnCleanExit?: boolean;
+  restartSignal?: StopSignal;
+}
+
+export async function supervise(options: SupervisionOptions): Promise<number> {
+  const { name, spawnTask, stop, health, healthIntervalMs = 15_000 } = options;
   const initialBackoffMs = options.initialBackoffMs ?? 1_000;
   const maxBackoffMs = options.maxBackoffMs ?? 30_000;
   const stableResetMs = options.stableResetMs ?? 60_000;
@@ -121,8 +130,6 @@ export async function runUp(options: UpOptions = {}): Promise<number> {
   const maxRestarts = options.maxRestarts;
   const now = options.now ?? Date.now;
   const print = options.print ?? ((line: string) => console.error(line));
-  const build = options.build ?? defaultBuild;
-  const spawnBridge = options.spawnBridge ?? defaultSpawnBridge;
   const wait = options.wait ?? defaultWait;
   const signals = options.signals ?? process;
 
@@ -142,63 +149,90 @@ export async function runUp(options: UpOptions = {}): Promise<number> {
   let backoffAbort: AbortController | undefined;
   let killTimer: ReturnType<typeof setTimeout> | undefined;
 
+  const terminateChild = (signal: StopSignal) => {
+    if (!activeChild || killTimer || activeChild.exitCode !== null || activeChild.signalCode !== null) return;
+    const target = activeChild;
+    killTimer = setTimeout(() => {
+      if (target.exitCode === null && target.signalCode === null) target.kill("SIGKILL");
+    }, shutdownTimeoutMs);
+    killTimer.unref?.();
+    target.kill(signal);
+  };
+
   const requestStop = (signal: StopSignal) => {
-    if (!stopping) {
-      stopping = true;
-      print(`Received ${signal}; stopping bridge...`);
-    }
+    if (stopping) return;
+    stopping = true;
+    print(`Received ${signal}; stopping ${name.toLowerCase()}...`);
     backoffAbort?.abort();
-    if (activeChild && activeChild.exitCode === null && activeChild.signalCode === null) {
-      activeChild.kill(signal);
-      if (!killTimer) {
-        const target = activeChild;
-        killTimer = setTimeout(() => {
-          if (target.exitCode === null && target.signalCode === null) target.kill("SIGKILL");
-        }, shutdownTimeoutMs);
-        killTimer.unref?.();
-      }
-    }
+    terminateChild(options.restartSignal ?? signal);
   };
 
   const onSigint = () => requestStop("SIGINT");
   const onSigterm = () => requestStop("SIGTERM");
   signals.on("SIGINT", onSigint);
   signals.on("SIGTERM", onSigterm);
+  stop?.addEventListener("abort", onSigterm, { once: true });
+  if (stop?.aborted) onSigterm();
+
+  const monitorHealth = async (probe: NonNullable<typeof health>, signal: AbortSignal, restart: () => void) => {
+    let failures = 0;
+    while (!signal.aborted) {
+      await wait(healthIntervalMs, signal);
+      if (signal.aborted) return;
+      const healthy = await probe(signal);
+      if (signal.aborted) return;
+      failures = healthy ? 0 : failures + 1;
+      if (failures === 3) {
+        print(`${name} failed three consecutive health checks; stopping it for restart.`);
+        restart();
+        return;
+      }
+    }
+  };
 
   let attempt = 0;
   let restarts = 0;
 
   try {
     while (!stopping) {
-      const entryPath = await resolveBridgeEntry(root, packagedEntry, env, build, print);
+      if (options.prepare) await options.prepare();
       if (stopping) return 0;
-
       const startedAt = now();
-      activeChild = spawnBridge(entryPath, root, env);
-      if (stopping) {
-        requestStop("SIGTERM");
-      }
+      activeChild = spawnTask();
+      const exited = waitForExit(activeChild);
+      if (stopping) terminateChild(options.restartSignal ?? "SIGTERM");
 
-      const { code, signal } = await waitForExit(activeChild);
+      const healthAbort = new AbortController();
+      let healthRestart = false;
+      const restart = () => {
+        healthRestart = true;
+        terminateChild(options.restartSignal ?? "SIGTERM");
+      };
+      const monitor = health && monitorHealth(health, healthAbort.signal, restart).catch(() => {
+        if (!healthAbort.signal.aborted) restart();
+      });
+      const { code, signal } = await exited;
+      healthAbort.abort();
+      await monitor;
       activeChild = undefined;
       if (killTimer) {
         clearTimeout(killTimer);
         killTimer = undefined;
       }
 
-      if (stopping || (code === 0 && signal === null)) return 0;
+      if (stopping || (!options.restartOnCleanExit && !healthRestart && code === 0 && signal === null)) return 0;
 
       if (now() - startedAt >= stableResetMs) attempt = 0;
       restarts += 1;
       if (maxRestarts !== undefined && restarts > maxRestarts) {
-        print("Bridge exceeded maximum restart attempts.");
+        print(`${name} exceeded maximum restart attempts.`);
         return code && code > 0 ? code : 1;
       }
 
       const delayMs = computeBackoffMs(attempt, initialBackoffMs, maxBackoffMs);
       attempt += 1;
       const reason = signal ? `signal ${signal}` : `code ${code ?? 1}`;
-      print(`Bridge exited unexpectedly (${reason}); restarting in ${delayMs}ms...`);
+      print(`${name} exited (${reason}); restarting in ${delayMs}ms...`);
 
       backoffAbort = new AbortController();
       try {
@@ -214,5 +248,23 @@ export async function runUp(options: UpOptions = {}): Promise<number> {
     if (killTimer) clearTimeout(killTimer);
     signals.off("SIGINT", onSigint);
     signals.off("SIGTERM", onSigterm);
+    stop?.removeEventListener("abort", onSigterm);
   }
+}
+
+export async function runUp(options: UpOptions & Pick<SupervisionOptions, "stop" | "health" | "healthIntervalMs" | "restartOnCleanExit"> = {}): Promise<number> {
+  const root = resolve(options.directory ?? ".");
+  const packagedEntry = options.packagedEntryPath ?? fileURLToPath(new URL("../run.js", import.meta.url));
+  const env = options.env ?? process.env;
+  const print = options.print ?? ((line: string) => console.error(line));
+  const build = options.build ?? defaultBuild;
+  const spawnBridge = options.spawnBridge ?? defaultSpawnBridge;
+
+  let entryPath: string;
+  return supervise({
+    ...options,
+    name: "Bridge",
+    prepare: async () => { entryPath = await resolveBridgeEntry(root, packagedEntry, env, build, print); },
+    spawnTask: () => spawnBridge(entryPath, root, env),
+  });
 }

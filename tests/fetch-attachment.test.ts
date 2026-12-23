@@ -1,4 +1,4 @@
-import { ChannelManager, ChannelType, type TextChannel } from "discord.js";
+import { ChannelManager, ChannelType, MessageFlagsBitField, type TextChannel } from "discord.js";
 import { afterEach, expect, it, vi } from "vitest";
 import { DiscordGateway } from "../src/adapters/discord/discord-gateway.js";
 import { readAttachment } from "../src/adapters/discord/read-attachment.js";
@@ -89,4 +89,26 @@ it("reads an image and a full 8 MiB text file and rejects unsupported, mislabele
     expect(await readAttachment(channelId, [candidate], id)).toEqual({ type: "text", text: "Unsupported attachment type." });
   }
   expect(download).toHaveBeenCalledTimes(4);
+});
+
+it("marks voice notes from Discord bit 13 and leaves ordinary audio unmarked in history", async () => {
+  const gateway = new DiscordGateway();
+  const messages = [0, 1 << 13, (1 << 13) | 4].map((flags, index) => ({
+    id: String(index), channelId, content: "", author: { id: "author", username: "Alex" }, createdTimestamp: index,
+    flags: new MessageFlagsBitField(flags),
+    attachments: [{ id, name: "note.ogg", size: 2, url, contentType: "audio/ogg", duration: index === 1 ? null : 3.25 }],
+  }));
+  vi.spyOn(ChannelManager.prototype, "fetch").mockResolvedValue({
+    id: channelId, type: ChannelType.GuildText, isThread: () => false,
+    isTextBased: () => true, isSendable: () => true, messages: { fetch: async () => messages },
+  } as unknown as TextChannel);
+  try {
+    const marker = { id, filename: "note.ogg", contentType: "audio/ogg" };
+    const history = await gateway.fetchHistory(location, 3);
+    expect(history.map((entry) => entry.attachments?.[0])).toEqual([
+      marker, { ...marker, isVoiceMessage: true }, { ...marker, isVoiceMessage: true, durationSecs: 3.25 },
+    ]);
+  } finally {
+    gateway.close();
+  }
 });

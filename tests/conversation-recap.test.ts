@@ -133,3 +133,15 @@ describe("routine conversation recap", () => {
     ]);
   });
 });
+
+it("preserves voice metadata on the routine webhook without requiring text", async () => {
+  const { inbound, payload } = setup(0);
+  const voice = {
+    id: "100000000000000002", filename: "note.ogg", sizeBytes: 120, contentType: "audio/ogg",
+    url: "https://cdn.discordapp.com/attachments/100000000000000001/100000000000000002/note.ogg",
+    isVoiceMessage: true as const, durationSecs: 2.75,
+  };
+  await inbound.execute({ ...message("voice", 1), content: "", attachments: [voice] });
+  expect(payload().attachments).toEqual([voice]);
+  expect(payload().message.content).toBe("");
+});

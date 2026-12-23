@@ -68,3 +68,9 @@ describe("Discord attachments", () => {
     expect(() => prepareOutboundFile({ filename: "file", bytes: new Uint8Array(maxOutboundFileBytes + 1) })).toThrow(RangeError);
   });
 });
+
+it.each([undefined, -1, NaN, Infinity])("omits unavailable or invalid voice duration %s", (durationSecs) => {
+  const [note] = selectInboundAttachments([{ ...attachment, isVoiceMessage: true, durationSecs }]);
+  expect(note.isVoiceMessage).toBe(true);
+  expect(note).not.toHaveProperty("durationSecs");
+});

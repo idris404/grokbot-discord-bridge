@@ -11,15 +11,34 @@ Help me connect Grok Bot to Discord using idris404/grokbot-discord-bridge.
 Verify each step before continuing.
 
 1. On my chosen always-on host, use an authorized checkout and Node 24+.
-   Pause if you lack access. Run npm ci and npm run build. Have me create a
-   Discord app, enable Message Content Intent, and set DISCORD_BOT_TOKEN
-   privately in the setup environment or host .env.
+   Pause if you lack access. Run npm ci and npm run build. Offer: "I can create
+   the Discord app for you in my browser if you sign in to Discord".
+   If I agree, open https://discord.com/developers/applications in your
+   own browser. Choose New Application, ensure it has a bot user and
+   Guild Install is enabled, then enable and save Message Content Intent
+   on the Bot page under Privileged Gateway Intents.
+   Hand me browser control only for sign-in, 2FA, or captcha/anti-bot
+   checks. Never ask for, read, type, or store my password or 2FA codes.
+   Resume after I confirm. If you lack a browser, Discord blocks automation,
+   a check fails, or I prefer manual setup, use docs/MANUAL-SETUP.md. Have me
+   create the app and enter the token privately in the manual flow.
+   Reset the new bot's token if needed and copy it straight to DISCORD_BOT_TOKEN
+   in the bridge host's mode-600 .env (without echo or via the hidden init
+   wizard prompt) or your vault/secret store. Keep it out of chat, command
+   arguments, output, logs, and screenshots. Never dump .env. If you cannot
+   transfer it privately, have me enter it. Reset a deployed token only if I
+   intend to rotate it.
 
 2. Run node dist/main/cli.js init --non-interactive --json. Add --update if
-   I used an existing .env. Ask for guild or channel IDs if needed. Use
-   --all-channels only with my approval. If init returns invite_required,
-   give me the invite URL, wait for me to install the app, and rerun init.
-   Keep the v3 routinePrompt and connector details from the JSON result.
+   .env exists. If using a vault, supply DISCORD_BOT_TOKEN privately to init.
+   Ask for guild or channel IDs as needed. Use --all-channels only with my
+   approval. Reuse the invite URL from invite_required, or generate it with
+   node dist/main/cli.js invite-url <appId>. It requests "bot applications.commands"
+   and only View Channel, Read Message History, Send Messages, Create Public
+   Threads, Send Messages in Threads, Add Reactions, and Attach Files.
+   Either of us can open it. Wait for me to authorize the install in my
+   chosen server, then rerun init.
+   Keep the v3 routinePrompt. The mcpUrl field is only for remote HTTP setup.
 
 3. Request a webhook-triggered routine owned by this Grok Bot using
    routinePrompt verbatim. Pause for my approval if prompted. Have me copy
@@ -27,27 +46,38 @@ Verify each step before continuing.
    ROUTINE_WEBHOOK_URL and ROUTINE_WEBHOOK_SECRET settings. Never read or
    print secrets, dump .env, or send a test POST.
 
-4. Ask me to choose local ngrok or paid Railway. For ngrok, have me set
-   NGROK_AUTHTOKEN and NGROK_DOMAIN privately, then start the bridge and
-   run npm run tunnel:ngrok. For Railway, follow docs/DEPLOY.md, get approval
-   before provisioning, and have me enter credentials in service variables.
-   Set PUBLIC_BASE_URL to the HTTPS origin or give doctor --public-url.
+4. Default to stdio when your box can run Node on the bridge host.
+   Check node dist/main/cli.js --help lists mcp-stdio. Keep one daemon
+   running with npm run up. Verify http://127.0.0.1:3030/healthz from
+   the box, adjusting for MCP_PORT. No tunnel or public URL is needed.
 
-5. Request a Streamable HTTP MCP connector at the public origin plus /mcp.
-   Pause for my approval if prompted. Have me enter MCP_BEARER_TOKEN
-   directly in the Authorization header, either raw or prefixed with Bearer.
+5. Add a stdio MCP connector using the actual absolute checkout path:
+   command "node", args ["<absolute path>/dist/main/cli.js", "mcp-stdio"],
+   execution_target "box". Run from the bridge directory so the proxy
+   loads .env. If the working directory differs, prepend the argument
+   "--env-file=<absolute path>/.env" before the script path. Never put
+   token values in arguments. Pause for my approval if prompted.
+
+   If the box cannot reach the local daemon or I need separate 24/7
+   hosting, ask before exposing HTTPS or provisioning a paid service.
+   Use ngrok or Tailscale Funnel (docs/TUNNELS.md) with the running
+   bridge, or Railway (docs/DEPLOY.md). Use Streamable HTTP at the
+   public origin plus /mcp. Have me enter MCP_BEARER_TOKEN privately
+   in Authorization, raw or prefixed with Bearer. Set PUBLIC_BASE_URL
+   for doctor only on this path.
 
 6. Run node dist/main/cli.js doctor on the bridge host or inside the hosted
-   service. Resolve failures. Have me DM the bot and privately confirm the
-   pairing code and account. Use discord_approve_pairing only for that code,
+   service. Resolve failures and verify the saved connector lists discord_reply.
+   Have me DM the bot and privately confirm the pairing code and account.
+   Use discord_approve_pairing only for that code,
    then have me send a second DM to verify delivery. If pairing is unavailable,
    test with an allowlisted server mention.
 
-Report what you verified. Leave account creation, credential entry,
-Discord installation, approval cards, and the first DM to me.
+Report what you verified. Leave Discord sign-in, 2FA, captcha checks,
+server install authorization, approval cards, and the first DM to me.
 ```
 
-1. In the [Discord Developer Portal](https://discord.com/developers/applications), create an application and enable **Message Content Intent**. Enter the bot token privately on the bridge host and open the generated invite link to install the bot.
+1. Let Grok Bot create the app in its browser. Sign in or clear Discord checks when prompted, then authorize the install in your server. You can also choose manual setup.
 2. Approve routine creation, then copy its webhook URL and key into the bridge's private configuration.
 3. Approve the MCP connector, DM the Discord bot, and confirm the pairing code so Grok Bot can approve it.
 
@@ -59,7 +89,7 @@ Discord installation, approval cards, and the first DM to me.
 
 ## Go further
 
-Run locally with a free stable tunnel or use a paid hosting option such as Railway or Fly.io.
+Use stdio on the same machine. For a remote connector, use ngrok or Tailscale Funnel, or host the bridge on Railway or Fly.io for 24/7 availability.
 
 **Deploy on Railway (paid)** · Button placeholder until public launch. [Railway template specification](docs/DEPLOY.md#deploy-on-railway-template-and-button-paid-usage-based-option).
 

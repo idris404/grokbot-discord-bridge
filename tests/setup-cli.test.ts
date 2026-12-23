@@ -12,9 +12,12 @@ import {
   AddReactionUseCase, AuthorizeOutboundTarget, FetchHistoryUseCase,
   SendFileUseCase, SendProactiveMessageUseCase, SendReplyUseCase, TriggerTypingUseCase,
 } from "../src/application/index.js";
+import { probeStdio } from "../src/main/cli/doctor-stdio.js";
 import { runDoctor } from "../src/main/cli/doctor.js";
 import { runInit } from "../src/main/cli/init.js";
 import { FakeChatPlatform } from "./fakes/chat-platform.js";
+
+vi.mock("../src/main/cli/doctor-stdio.js", () => ({ probeStdio: vi.fn(async () => "pass") }));
 
 const discordApi = "https://discord.com/api/v10";
 const appId = "100000000000000001";
@@ -308,6 +311,7 @@ describe("doctor", () => {
     expect(io.output()).not.toContain("[WARN] Channel");
     expect(io.output()).toContain(`Bot is a member of guild ${guildId}`);
     expect(io.output()).toContain("Local /mcp authenticated initialize succeeded");
+    expect(io.output()).toContain("[PASS] Local MCP stdio initialize + tools/list found discord_reply");
     expect(io.output()).toContain("Public /mcp without authorization returned 401");
     expect(io.output()).toContain("Public /mcp authenticated initialize succeeded");
     expect(calls.filter(({ url }) => !url.startsWith(discordApi))).toEqual([
@@ -410,6 +414,15 @@ describe("doctor", () => {
     expect(calls.some(({ url }) => url === webhookUrl)).toBe(false);
   });
 
+  it.each(["failed", "timeout"] as const)("fails doctor when stdio returns %s", async (result) => {
+    vi.mocked(probeStdio).mockResolvedValueOnce(result);
+    const { fetcher } = fakeFetch(discordFixtures(), endpoints);
+    const io = fakeIO();
+    expect(await runDoctor(env, fetcher, io.print, undefined, directory)).toBe(1);
+    expect(io.output()).toContain(`[FAIL] Local MCP stdio initialize + tools/list ${result === "timeout" ? "timed out" : "failed"}`);
+    expect(io.output()).not.toContain(mcpToken);
+  });
+
   it("reports missing configuration and still checks local health", async () => {
     const { fetcher } = fakeFetch({}, endpoints);
     const io = fakeIO();
@@ -418,6 +431,7 @@ describe("doctor", () => {
     expect(io.output()).toContain("MCP_BEARER_TOKEN");
     expect(io.output()).toContain("[PASS] Local /healthz returned 200");
     expect(io.output()).toContain("[FAIL] Local /mcp authenticated initialize skipped");
+    expect(io.output()).toContain("[WARN] Local MCP stdio initialize + tools/list skipped");
   });
 
   it("completes authenticated MCP initialize against the real Streamable HTTP server and fails on token mismatch without printing secrets", async () => {

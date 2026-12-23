@@ -1,8 +1,11 @@
 # Manual setup
 
+Use this fallback if Grok Bot has no browser, Discord blocks automation,
+a check cannot be cleared, or you prefer to create the app yourself.
+
 For interactive assistance, see [AGENT-SETUP.md](../AGENT-SETUP.md). For settings, see [Configuration](CONFIGURATION.md).
 
-Run locally on an always-on machine with a [free stable tunnel](TUNNELS.md), or see the [deployment guide](DEPLOY.md) for GHCR images and paid, usage-based Railway and Fly.io hosting.
+Run locally on an always-on machine with stdio on the same machine, or see the [deployment guide](DEPLOY.md) for GHCR images and paid, usage-based Railway and Fly.io hosting.
 
 ## Setup wizard and diagnostics
 
@@ -24,8 +27,8 @@ Create a Discord application and copy the Bot token from its **Bot** page
 before running `init`. The wizard hides typed input and checks the token and
 Message Content Intent. It prints an invite link and lets you pick a server and
 text or announcement channel. It creates `.env` with mode 600 and stops if that
-file already exists. Copy the generated MCP token from `.env`. You can fill in
-the routine webhook settings and public URL later. If a bots JSON config
+file already exists. Leave the generated MCP token in `.env`. Complete
+the routine webhook settings before starting. If a bots JSON config
 already exists, it still takes precedence over the wizard's allowlist and
 webhook settings.
 
@@ -42,13 +45,13 @@ For one channel, pass `--guild-id ID --channel-id ID` or set
 `DISCORD_GUILD_ID` and `DISCORD_CHANNEL_ID`. With a single eligible guild or
 channel, the CLI can select it automatically. Set the optional webhook URL,
 webhook secret, or existing MCP token in the environment. `PUBLIC_BASE_URL`
-or `--public-url URL` sets the connector origin.
+or `--public-url URL` sets the optional remote HTTP origin.
 
 If the bot has yet to join the chosen server, `--json` returns
 `status: "invite_required"` and the invite URL without writing a file. Open
 the invite and rerun. On success, the JSON result shows IDs, the connector
-URL, and masked credential fields. Read the actual token from the local file
-when configuring the MCP connector.
+URL, and masked credential fields. Skip the URL for stdio. The proxy loads its
+credential locally.
 
 Use `--update` to replace the bridge setup values in an existing regular
 `.env` file. It keeps unrelated values and the existing MCP token unless
@@ -57,8 +60,8 @@ and channel selection in place of any previous plural lists.
 
 ## 1. Create and install a Discord app manually
 
-1. Create an application in the [Discord Developer Portal](https://discord.com/developers/applications). Copy the **Application ID** and get the **Bot token** from the app's Bot settings. Use a test server and an account that can install the app there. [Discord application setup](https://docs.discord.com/developers/quick-start/getting-started)
-2. Enable **Message Content Intent** on the Bot page. The bridge requests the Guilds, Guild Messages, Direct Messages, and Message Content Gateway intents. [Discord Gateway intent settings](https://docs.discord.com/developers/events/gateway#privileged-intents)
+1. Create an application in the [Discord Developer Portal](https://discord.com/developers/applications). Make sure the app has a bot user and **Guild Install** is enabled. Copy the **Application ID** and enter the **Bot token** privately in the hidden wizard prompt or the bridge host's mode-600 `.env`. Reset a deployed bot's token only if you intend to rotate it. Use a test server and an account that can install the app there. [Discord application setup](https://docs.discord.com/developers/quick-start/getting-started)
+2. Enable and save **Message Content Intent** under **Privileged Gateway Intents** on the Bot page. The bridge requests the Guilds, Guild Messages, Direct Messages, and Message Content Gateway intents. [Discord Gateway intent settings](https://docs.discord.com/developers/events/gateway#privileged-intents)
 3. With Node 24 or later, install dependencies and generate the server invite. Replace the sample application ID with yours.
 
    ```sh
@@ -98,11 +101,29 @@ curl -fsS http://127.0.0.1:3030/healthz
 
 The listener starts after Discord is ready and command registration completes. Health returns `{"ok":true}` when the listener is available.
 
-Use **ngrok's free static dev domain** by default. Install ngrok, set `NGROK_AUTHTOKEN` and `NGROK_DOMAIN` in `.env`, then run `npm run tunnel:ngrok` in a second terminal. If you already use Tailscale, `npm run tunnel:tailscale` starts a public Funnel on your device's `ts.net` hostname. The [tunnel guide](TUNNELS.md) covers both, the optional ngrok Compose profile, and Cloudflare named tunnels.
+### Same machine (default)
+
+Keep one daemon running. Check that `node dist/main/cli.js --help` lists `mcp-stdio`. The connector needs Node 24+ and the built CLI on the box, even when Docker runs the daemon. For a checkout at `/opt/bridge`, use these stdio connector settings, replacing both paths with your own.
+
+```json
+{
+  "command": "node",
+  "args": ["--env-file=/opt/bridge/.env", "/opt/bridge/dist/main/cli.js", "mcp-stdio"],
+  "execution_target": "box"
+}
+```
+
+Omit the first argument if the connector runs in the bridge directory. Keep the file private (mode 600). The proxy reads `MCP_BEARER_TOKEN` and the listener settings locally. Match the daemon’s port and allow loopback if you restrict `MCP_ALLOWED_IPS`. Run `node dist/main/cli.js doctor` on the host. A skipped public check is expected. Verify the saved connector can list `discord_reply`.
+
+### Remote Streamable HTTP
+
+For a separate box, use a tunnel or [host the bridge on Railway](DEPLOY.md). For ngrok, set `NGROK_AUTHTOKEN` and `NGROK_DOMAIN` in `.env`, then run `npm run tunnel:ngrok` in a second terminal. If you already use Tailscale, `npm run tunnel:tailscale` starts a public Funnel on your device's `ts.net` hostname. The [tunnel guide](TUNNELS.md) covers both, the optional ngrok Compose profile, and Cloudflare named tunnels.
 
 Use a stable hostname for the Grok Bot connector. Cloudflare Quick Tunnels, anonymous Serveo tunnels, and free localhost.run tunnels are suited to short tests. A changed or expired hostname, throttling, or DNS returning NXDOMAIN can break the saved MCP connection. See the [provider details](TUNNELS.md#temporary-tunnels).
 
 In a Grok Bot connector that supports custom request headers, select **Streamable HTTP**, set the URL to `https://<tunnel-host>/mcp`, and set `Authorization: Bearer <MCP_BEARER_TOKEN>`. The server uses stateless JSON-RPC POST. The connector must support that transport and custom authorization headers. Clients can also send the raw token as `Authorization: <MCP_BEARER_TOKEN>`.
+
+### Tools on either transport
 
 | MCP tool | Inputs |
 | --- | --- |

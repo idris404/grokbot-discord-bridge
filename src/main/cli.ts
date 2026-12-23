@@ -10,7 +10,7 @@ import { runInit } from "./cli/init.js";
 import { runTunnelUp } from "./cli/tunnel-up.js";
 import { runUp } from "./cli/up.js";
 
-const usage = "Usage: grokbot-discord-bridge <start | up [--tunnel ngrok|tailscale] | invite-url [appId] | init | doctor [--public-url URL]>";
+const usage = "Usage: grokbot-discord-bridge <start | mcp-stdio | up [--tunnel ngrok|tailscale] | invite-url [appId] | init | doctor [--public-url URL]>";
 
 function loadOptionalEnv() {
   try {
@@ -86,6 +86,13 @@ async function main([command, ...args]: string[]) {
     case "init":
       await init(args);
       return;
+    case "mcp-stdio": {
+      if (args.length) throw new ConfigurationError(usage);
+      loadOptionalEnv();
+      const { runMcpStdio } = await import("./cli/mcp-stdio.js");
+      await runMcpStdio(process.env);
+      return;
+    }
     case "start":
       if (args.length) throw new ConfigurationError(usage);
       loadOptionalEnv();

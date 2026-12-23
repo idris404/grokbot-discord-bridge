@@ -1,6 +1,6 @@
 import { loadBridgeConfig, type RoutineWebhookConfig } from "../../adapters/config/bridge-config.js";
 import { ConfigurationError } from "../../adapters/config/configuration-error.js";
-import { parseMcpEnv, parseMcpListenEnv } from "../../adapters/config/mcp-config.js";
+import { localMcpOrigin, parseMcpEnv, parseMcpListenEnv } from "../../adapters/config/mcp-config.js";
 import {
   createDiscordSetupApi, isTextChannel, messageContentHint, missingChannelPermissions,
 } from "../../adapters/discord/setup-api.js";
@@ -218,9 +218,9 @@ export async function runDoctor(
     report("FAIL", "Bridge configuration", error instanceof ConfigurationError ? error.message : "Check .env and the bots configuration file.");
   }
 
-  let mcpToken: string | undefined;
+  let mcpConfig: ReturnType<typeof parseMcpEnv> | undefined;
   try {
-    mcpToken = parseMcpEnv(env).MCP_BEARER_TOKEN;
+    mcpConfig = parseMcpEnv(env);
     report("PASS", "MCP environment validated");
   } catch (error) {
     report("FAIL", "MCP environment", error instanceof ConfigurationError ? error.message : "Check the MCP settings in .env.");
@@ -230,19 +230,30 @@ export async function runDoctor(
 
   try {
     const mcp = parseMcpListenEnv(env);
-    const host = mcp.MCP_HOST === "::1" ? "[::1]" : "127.0.0.1";
-    await checkStatus(fetcher, report, "Local /healthz", `http://${host}:${mcp.MCP_PORT}/healthz`, 200, "Start the bridge and verify MCP_PORT.");
+    const origin = localMcpOrigin(mcp);
+    await checkStatus(fetcher, report, "Local /healthz", `${origin}/healthz`, 200, "Start the bridge and verify MCP_PORT.");
     await checkMcpInitialize(
       fetcher,
       report,
       "Local /mcp authenticated initialize",
-      `http://${host}:${mcp.MCP_PORT}/mcp`,
-      mcpToken,
+      `${origin}/mcp`,
+      mcpConfig?.MCP_BEARER_TOKEN,
       "Verify the running bridge uses the same MCP_BEARER_TOKEN, MCP_ALLOWED_IPS, and MCP_PORT.",
     );
   } catch (error) {
     if (!(error instanceof ConfigurationError)) throw error;
-    report("WARN", "Local /healthz skipped", "Fix MCP_HOST and MCP_PORT to check the local listener.");
+    report("WARN", "Local HTTP checks skipped", "Check the loopback address and MCP_PORT.");
+  }
+
+  const label = "Local MCP stdio initialize + tools/list";
+  if (!mcpConfig) {
+    report("WARN", `${label} skipped`, "Fix the MCP environment first.");
+  } else {
+    const { probeStdio } = await import("./doctor-stdio.js");
+    const result = await probeStdio(mcpConfig, directory);
+    if (result === "pass") report("PASS", `${label} found discord_reply`);
+    else report("FAIL", `${label} ${result === "timeout" ? "timed out" : "failed"}`,
+      "Check the CLI build, running bridge, loopback listener and MCP_BEARER_TOKEN.");
   }
 
   const publicInput = publicUrl ?? env.PUBLIC_BASE_URL?.trim();
@@ -256,7 +267,7 @@ export async function runDoctor(
         report,
         "Public /mcp authenticated initialize",
         `${base}/mcp`,
-        mcpToken,
+        mcpConfig?.MCP_BEARER_TOKEN,
         "Verify that the public endpoint forwards POST /mcp and Authorization headers to this bridge.",
       );
     } catch (error) {

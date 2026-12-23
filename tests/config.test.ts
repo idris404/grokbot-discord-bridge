@@ -1,4 +1,4 @@
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -210,4 +210,14 @@ it("defaults to 600 ms between reply bubbles and bounds overrides", () => {
   for (const replyDelayMs of [-1, 0.5, 5001]) {
     expect(() => parseBotsConfig({ ...example, conversation: { replyDelayMs } })).toThrow("(conversation)");
   }
+});
+
+it("keeps the documented conversation defaults aligned with the parser", async () => {
+  const guide = await readFile("docs/CONFIGURATION.md", "utf8");
+  const section = guide.split("### Conversation settings")[1];
+  const sample = JSON.parse(section.split("```json\n")[1].split("\n```")[0]);
+  const defaults = parseBotsConfig({ ...example, conversation: undefined }).conversation;
+  expect(sample.conversation).toStrictEqual(defaults);
+  expect(parseBotsConfig({ ...example, ...sample }).conversation).toStrictEqual(defaults);
+  expect(section).toContain("conversation.replyChannelIds");
 });

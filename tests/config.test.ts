@@ -12,6 +12,15 @@ describe("bridge configuration", () => {
     expect(config.routing.defaultBotId).toBe("primary");
   });
 
+  it("defaults the optional recap limit and accepts zero", () => {
+    expect(parseBotsConfig({ ...example, recapLimit: undefined }).recapLimit).toBe(10);
+    expect(parseBotsConfig({ ...example, recapLimit: 0 }).recapLimit).toBe(0);
+  });
+
+  it.each([-1, 100, 1.5, "10"])("rejects an invalid JSON recap limit (%s)", (recapLimit) => {
+    expect(() => parseBotsConfig({ ...example, recapLimit })).toThrow("(recapLimit)");
+  });
+
   it("accepts a per-bot thread opt-in and rejects unknown reply modes", () => {
     const configWithMode = (replyMode: string) => ({
       ...example, bots: { ...example.bots, primary: { ...example.bots.primary, replyMode } },
@@ -80,6 +89,11 @@ describe("environment-only single-bot configuration", () => {
     });
   });
 
+  it("defaults the env-only recap limit and allows disabling it", async () => {
+    expect((await loadBridgeConfig(env, directory)).config.recapLimit).toBe(10);
+    expect((await loadBridgeConfig({ ...env, RECAP_LIMIT: "0" }, directory)).config.recapLimit).toBe(0);
+  });
+
   it("supports singular allowlists and thread replies", async () => {
     const { config } = await loadBridgeConfig({
       ...env, DISCORD_GUILD_ID: guild, DISCORD_CHANNEL_ID: channel, DISCORD_DM_USER_ID: user,
@@ -119,7 +133,7 @@ describe("environment-only single-bot configuration", () => {
     const multiBot = { ...example, bots: { ...example.bots, secondary: example.bots.primary } };
     await writeFile(join(directory, path ?? "bots.config.json"), JSON.stringify(multiBot));
     const { config } = await loadBridgeConfig({
-      DISCORD_BOT_TOKEN: env.DISCORD_BOT_TOKEN, BOTS_CONFIG_PATH: path, DISCORD_REPLY_MODE: "invalid",
+      DISCORD_BOT_TOKEN: env.DISCORD_BOT_TOKEN, BOTS_CONFIG_PATH: path, DISCORD_REPLY_MODE: "invalid", RECAP_LIMIT: "invalid",
     }, directory);
     expect(config).toEqual(parseBotsConfig(multiBot));
   });
@@ -146,6 +160,7 @@ describe("environment-only single-bot configuration", () => {
     ["ROUTINE_WEBHOOK_SECRET", "replace-with-webhook-token"],
     ["DISCORD_CHANNEL_IDS", `${channel},`],
     ["DISCORD_REPLY_MODE", "unknown"],
+    ["RECAP_LIMIT", "100"],
   ])("rejects invalid %s without printing its value", async (key, value) => {
     await expect(loadBridgeConfig({ ...env, [key]: value }, directory))
       .rejects.toThrow(`(${key})`);

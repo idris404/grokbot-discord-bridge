@@ -133,9 +133,9 @@ describe("SQLite reminders and migrations", () => {
     const database = new DatabaseSync(":memory:");
     const original = setup(database);
     original.save(conversation);
-    database.exec("DROP TABLE reminders; PRAGMA user_version = 1;");
+    database.exec("DROP TABLE conversation_exchanges; DROP TABLE reminders; PRAGMA user_version = 1;");
     migrate(database);
-    expect(database.prepare("PRAGMA user_version").get()?.user_version).toBe(2);
+    expect(database.prepare("PRAGMA user_version").get()?.user_version).toBe(3);
     expect(await original.find(conversation.key)).toEqual(conversation);
     original.saveReminder(reminder);
     migrate(database);
@@ -161,7 +161,7 @@ describe("SQLite reminders and migrations", () => {
     expect(database.isOpen).toBe(false);
   });
 
-  it("reopens a file-backed database with conversation and reminder data intact", async () => {
+  it("upgrades a version 2 file and preserves conversations, reminders and recap across reopens", async () => {
     const directory = mkdtempSync(join(tmpdir(), "grokbot-sqlite-"));
     const path = join(directory, "data", "bridge.sqlite");
     try {
@@ -172,12 +172,26 @@ describe("SQLite reminders and migrations", () => {
       } finally {
         first.close();
       }
+      const legacy = new DatabaseSync(path);
+      legacy.exec("DROP TABLE conversation_exchanges; PRAGMA user_version = 2;");
+      legacy.close();
+
       const second = SqliteRepository.open(path);
       try {
         expect(await second.find(conversation.key)).toEqual(conversation);
         expect(second.listReminders(conversation.key)).toEqual([reminder]);
+        expect(second.recordExchange(conversation, { id: "m1", authorId: "user", content: "first", createdAt: 1 }, 10)).toEqual([]);
+        second.markExchangeReplied("thread", "m1", 2);
       } finally {
         second.close();
+      }
+      const third = SqliteRepository.open(path);
+      try {
+        expect(third.recordExchange(conversation, { id: "m2", authorId: "user", content: "second", createdAt: 3 }, 10)).toEqual([
+          { messageId: "m1", content: "first", createdAt: 1, replied: true, repliedAt: 2 },
+        ]);
+      } finally {
+        third.close();
       }
     } finally {
       rmSync(directory, { recursive: true, force: true });

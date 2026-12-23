@@ -49,7 +49,7 @@ async function checkDiscord(token: string | undefined, config: BotsConfig | unde
 
   if (!config) return;
   const guilds = Object.entries(config.allowlist.guilds);
-  if (!config.allowlist.dmUserIds.length && !guilds.some(([, policy]) => policy.channelIds.length)) {
+  if (!config.allowlist.dmUserIds.length && !guilds.some(([, policy]) => policy.channelIds?.length !== 0)) {
     report("WARN", "The Discord allowlist contains no destinations", "Allowlist a guild and channel or a DM user.");
   }
   const threadMode = Object.values(config.bots).some((bot) => bot.replyMode === "thread");
@@ -63,7 +63,7 @@ async function checkDiscord(token: string | undefined, config: BotsConfig | unde
       continue;
     }
 
-    if (!policy.channelIds.length) continue;
+    if (policy.channelIds?.length === 0) continue;
     try {
       const [roles, channels] = await Promise.all([discord.roles(guildId), discord.channels(guildId)]);
       const roleIds = new Set(roles.map(({ id }) => id));
@@ -71,7 +71,10 @@ async function checkDiscord(token: string | undefined, config: BotsConfig | unde
         report("FAIL", `Could not resolve the bot's roles in guild ${guildId}`, "Check the server roles and rerun doctor.");
         continue;
       }
-      for (const channelId of policy.channelIds) {
+      const channelIds = policy.channelIds === undefined || policy.channelIds === "*"
+        ? channels.filter(isTextChannel).map(({ id }) => id)
+        : policy.channelIds;
+      for (const channelId of channelIds) {
         const channel = channels.find(({ id }) => id === channelId);
         if (!channel || !isTextChannel(channel) || !channel.permission_overwrites) {
           report("FAIL", `Could not inspect text channel ${channelId} in guild ${guildId}`, "Check its ID, type, and visibility to the bot.");

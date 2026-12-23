@@ -1,6 +1,45 @@
 # Stable HTTPS tunnels for the bridge
 
-Start the bridge and confirm that `http://127.0.0.1:3030/healthz` responds before starting a host tunnel. Both launcher scripts forward port 3030 by default. If you changed `MCP_PORT`, pass the same value as `PORT`, for example `PORT=4041 npm run tunnel:ngrok`.
+## Supervise a local bridge and tunnel
+
+Use one supervisor to run the bridge and either ngrok or Tailscale Funnel:
+
+```sh
+npm run up -- --tunnel ngrok
+# Or, after configuring Tailscale Funnel:
+npm run up -- --tunnel tailscale
+```
+
+With a packaged CLI, use `grokbot-discord-bridge up --tunnel ngrok` or
+`grokbot-discord-bridge up --tunnel tailscale`. Set `PUBLIC_BASE_URL` to the
+public HTTPS origin from the provider. For ngrok, `NGROK_DOMAIN` can supply
+the origin when `PUBLIC_BASE_URL` is unset. Set `NGROK_AUTHTOKEN` privately
+in the environment or local `.env`. The supervisor passes it to ngrok through
+the child's environment. Give Tailscale Funnel any required authorization
+before using supervised mode.
+
+The supervisor checks local and public `/healthz` every 15 seconds, with a
+five-second timeout per request. A healthy response is HTTP 200 with JSON
+containing `"ok": true`. Three consecutive failures on either endpoint
+restart its corresponding process after it exits. Child exits also trigger
+restart with backoff. The local target uses `MCP_HOST` and `MCP_PORT`;
+wildcard listen addresses map to loopback.
+
+Stop both children with Ctrl-C or SIGTERM. A per-user lock at
+`~/.grokbot-discord-bridge-tunnel.lock` prevents overlapping tunnel
+supervisors across checkouts. Stop any separately launched bridge, agent, or
+background Funnel before starting this command. After a forced supervisor
+exit, confirm both old children have stopped before removing the empty lock
+directory with `rmdir ~/.grokbot-discord-bridge-tunnel.lock`.
+
+Tunnel mode suppresses raw child output and retains no log files. It emits
+up to 100 supervisor status lines per run and a notice when it reaches the
+limit. Plain `npm run up` keeps its existing bridge-only logging.
+
+For a standalone tunnel, start the bridge and confirm that
+`http://127.0.0.1:3030/healthz` responds first. The standalone scripts forward
+port 3030 by default. If you changed `MCP_PORT`, pass the same value as
+`PORT`, for example `PORT=4041 npm run tunnel:ngrok`.
 
 ## ngrok with a free static dev domain
 

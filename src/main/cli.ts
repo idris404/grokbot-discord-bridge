@@ -7,9 +7,10 @@ import { ConfigurationError } from "../adapters/config/configuration-error.js";
 import { createInviteUrl } from "../adapters/discord/invite-url.js";
 import { runDoctor } from "./cli/doctor.js";
 import { runInit } from "./cli/init.js";
+import { runTunnelUp } from "./cli/tunnel-up.js";
 import { runUp } from "./cli/up.js";
 
-const usage = "Usage: grokbot-discord-bridge <start | up | invite-url [appId] | init | doctor [--public-url URL]>";
+const usage = "Usage: grokbot-discord-bridge <start | up [--tunnel ngrok|tailscale] | invite-url [appId] | init | doctor [--public-url URL]>";
 
 function loadOptionalEnv() {
   try {
@@ -90,10 +91,19 @@ async function main([command, ...args]: string[]) {
       loadOptionalEnv();
       await import("./run.js");
       return;
-    case "up":
-      if (args.length) throw new ConfigurationError(usage);
-      process.exitCode = await runUp();
+    case "up": {
+      if (!args.length) {
+        process.exitCode = await runUp();
+        return;
+      }
+      const provider = args[1];
+      if (args.length !== 2 || args[0] !== "--tunnel" || (provider !== "ngrok" && provider !== "tailscale")) {
+        throw new ConfigurationError(usage);
+      }
+      loadOptionalEnv();
+      process.exitCode = await runTunnelUp(provider);
       return;
+    }
     case "invite-url":
       if (args.length > 1) throw new ConfigurationError(usage);
       loadOptionalEnv();

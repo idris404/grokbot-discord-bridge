@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import pkg from "../package.json";
+import { runTunnelUp } from "../src/main/cli/tunnel-up.js";
 import { computeBackoffMs, runUp, type StopSignal, type SupervisedChild } from "../src/main/cli/up.js";
 
 class FakeChild extends EventEmitter implements SupervisedChild {
@@ -271,5 +272,164 @@ describe("supervised up command", () => {
     expect(result).toEqual({ code: 0, signal: null });
     const events = (await readFile(marker, "utf8")).trim().split("\n");
     expect(events).toEqual(["start-1", "start-2", "clean-sigterm"]);
+  });
+});
+
+describe("supervised tunnel mode", () => {
+  const localHealth = "http://127.0.0.1:4041/healthz";
+  const publicHealth = "https://tunnel.example.invalid/healthz";
+
+  async function setup() {
+    const packagedEntryPath = join(directory, "run.js");
+    await writeFile(packagedEntryPath, "// stub entry\n");
+    const options = {
+      directory,
+      packagedEntryPath,
+      lockPath: join(directory, "supervisor.lock"),
+      env: {
+        MCP_PORT: "4041",
+        NGROK_DOMAIN: "tunnel.example.invalid",
+        NGROK_AUTHTOKEN: "synthetic-token",
+        DISCORD_BOT_TOKEN: "synthetic-discord-token",
+      },
+      signals: new FakeSignals(),
+      print: vi.fn(),
+      healthIntervalMs: 2,
+      initialBackoffMs: 1,
+      maxBackoffMs: 2,
+    };
+    return options;
+  }
+
+  it("restarts a live tunnel only after three consecutive public failures and waits for it to exit", async () => {
+    const options = await setup();
+    const publicResponses = [false, false, true, false, false, false];
+    const urls: string[] = [];
+    const tunnels: FakeChild[] = [];
+    const bridge = new FakeChild();
+    const spawnBridge = vi.fn(() => bridge);
+    const spawnTunnel = vi.fn(() => {
+      if (tunnels.length === 1) {
+        expect(publicResponses).toEqual([]);
+        expect(tunnels[0]?.signalCode).toBe("SIGKILL");
+        queueMicrotask(() => options.signals.send("SIGTERM"));
+      }
+      const child = new FakeChild({ autoExitOnKill: tunnels.length !== 0 });
+      tunnels.push(child);
+      return child;
+    });
+    const fetcher: typeof fetch = async (input, init) => {
+      const url = String(input);
+      urls.push(url);
+      expect(init?.redirect).toBe("manual");
+      expect(new Headers(init?.headers).get("authorization")).toBeNull();
+      if (url === publicHealth && !publicResponses.shift()) {
+        return new Response("<html>interstitial</html>", { headers: { "content-type": "text/html" } });
+      }
+      return Response.json({ ok: true });
+    };
+    expect(await runTunnelUp("ngrok", { ...options, spawnBridge, spawnTunnel, fetcher, shutdownTimeoutMs: 5 })).toBe(0);
+    expect(spawnBridge).toHaveBeenCalledTimes(1);
+    expect(spawnTunnel).toHaveBeenCalledTimes(2);
+    expect(spawnTunnel).toHaveBeenNthCalledWith(1, "ngrok", [
+      "http", "--url=https://tunnel.example.invalid", "http://127.0.0.1:4041",
+    ], directory, { NGROK_AUTHTOKEN: "synthetic-token" });
+    expect(new Set(urls)).toEqual(new Set([localHealth, publicHealth]));
+    expect(urls.filter((url) => url === publicHealth)).toHaveLength(6);
+    expect(tunnels[0].killedWith).toEqual(["SIGTERM", "SIGKILL"]);
+    expect(bridge.killedWith).toEqual(["SIGTERM"]);
+    expect(options.signals.listenerCount("SIGTERM")).toBe(0);
+    expect(options.print.mock.calls.flat().join(" ")).not.toContain("synthetic-token");
+  });
+
+  it("restarts the bridge after three local failures and stops the foreground Funnel on shutdown", async () => {
+    const options = await setup();
+    const bridges: FakeChild[] = [];
+    const tunnel = new FakeChild();
+    const spawnTunnel = vi.fn(() => tunnel);
+    let localProbes = 0;
+    const fetcher: typeof fetch = async (input) => {
+      if (String(input) === localHealth) {
+        localProbes += 1;
+        throw new TypeError("fetch failed");
+      }
+      expect(String(input)).toBe("https://device.example.invalid:8443/healthz");
+      return Response.json({ ok: true });
+    };
+    const code = await runTunnelUp("tailscale", {
+      ...options,
+      env: { ...options.env, PUBLIC_BASE_URL: "https://device.example.invalid:8443" },
+      spawnTunnel,
+      spawnBridge: () => {
+        if (bridges.length === 1) {
+          expect(localProbes).toBe(3);
+          expect(bridges[0].signalCode).toBe("SIGTERM");
+          queueMicrotask(() => options.signals.send("SIGTERM"));
+        }
+        const bridge = new FakeChild();
+        bridges.push(bridge);
+        return bridge;
+      },
+      fetcher,
+    });
+    expect(code).toBe(0);
+    expect(bridges).toHaveLength(2);
+    expect(spawnTunnel).toHaveBeenCalledExactlyOnceWith("tailscale", [
+      "funnel", "--https=8443", "http://127.0.0.1:4041",
+    ], directory, {});
+    expect(tunnel.killedWith).toEqual(["SIGINT"]);
+  });
+
+  it("rejects a second supervisor and releases the lock after shutdown", async () => {
+    const options = await setup();
+    const tunnelStarted = Promise.withResolvers<void>();
+    const spawnTunnel = vi.fn(() => {
+      tunnelStarted.resolve();
+      return new FakeChild();
+    });
+    const runOptions = {
+      ...options,
+      spawnTunnel,
+      spawnBridge: () => new FakeChild(),
+      fetcher: async () => Response.json({ ok: true }),
+    };
+    const first = runTunnelUp("ngrok", runOptions);
+    await tunnelStarted.promise;
+    try {
+      await expect(runTunnelUp("ngrok", runOptions)).rejects.toThrow("A tunnel supervisor already holds the lock");
+      expect(spawnTunnel).toHaveBeenCalledTimes(1);
+    } finally {
+      options.signals.send("SIGINT");
+      await first;
+    }
+    await expect(readFile(options.lockPath)).rejects.toMatchObject({ code: "ENOENT" });
+  });
+
+  it("bounds status logs while continuing to restart a child after clean exits", async () => {
+    const options = await setup();
+    const { setTimeout: delay } = await import("node:timers/promises");
+    let starts = 0;
+    const code = await runTunnelUp("ngrok", {
+      ...options,
+      healthIntervalMs: 10_000,
+      spawnBridge: () => new FakeChild(),
+      spawnTunnel: () => {
+        const child = new FakeChild();
+        starts += 1;
+        queueMicrotask(() => {
+          if (starts === 110) options.signals.send("SIGTERM");
+          else child.finish(0);
+        });
+        return child;
+      },
+      wait: async (ms, signal) => {
+        if (ms === 10_000) await delay(ms, undefined, { signal });
+      },
+      fetcher: async () => Response.json({ ok: true }),
+    });
+    expect(code).toBe(0);
+    expect(starts).toBe(110);
+    expect(options.print).toHaveBeenCalledTimes(101);
+    expect(options.print).toHaveBeenLastCalledWith("Supervisor log limit reached. Health checks and restarts will continue.");
   });
 });

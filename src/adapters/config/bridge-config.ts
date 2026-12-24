@@ -67,6 +67,7 @@ const botsSchema = z.strictObject({
     replyToBotTrigger: z.boolean().default(false),
     replyWindowMinutes: z.number().int().min(1).max(1440).default(30),
     replyChannelIds: z.array(discordIdSchema).optional(),
+    burstWindowMs: z.number().int().min(0).max(10_000).default(0),
   }).prefault({}),
   recapLimit: recapLimit.default(10),
   historyLimit: z.number().int().min(0).max(99).default(30),

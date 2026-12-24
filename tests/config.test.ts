@@ -212,6 +212,17 @@ it("defaults to 600 ms between reply bubbles and bounds overrides", () => {
   }
 });
 
+it("defaults conversation.burstWindowMs to 0 (off) and bounds overrides", () => {
+  expect(parseBotsConfig(example).conversation.burstWindowMs).toBe(0);
+  expect(parseBotsConfig({ ...example, conversation: undefined }).conversation.burstWindowMs).toBe(0);
+  for (const burstWindowMs of [0, 1, 10_000]) {
+    expect(parseBotsConfig({ ...example, conversation: { burstWindowMs } }).conversation.burstWindowMs).toBe(burstWindowMs);
+  }
+  for (const burstWindowMs of [-1, 0.5, 10_001, "1000"]) {
+    expect(() => parseBotsConfig({ ...example, conversation: { burstWindowMs } })).toThrow("(conversation)");
+  }
+});
+
 it("keeps the documented conversation defaults aligned with the parser", async () => {
   const guide = await readFile("docs/CONFIGURATION.md", "utf8");
   const section = guide.split("### Conversation settings")[1];

@@ -58,7 +58,7 @@ export class RoutineWebhookGateway implements RoutineWebhookPort {
   }
 
   async dispatch(request: AgentDispatchRequest, fallbackBotId?: string): Promise<void> {
-    const { conversation, message, history, recap, reminder, replyToMessageId } = request;
+    const { conversation, message, messages, history, recap, reminder, replyToMessageId } = request;
     const route = this.routes.get(conversation.botId);
     if (!route) throw new Error("No webhook configured for this bot");
 
@@ -70,12 +70,26 @@ export class RoutineWebhookGateway implements RoutineWebhookPort {
     const fields = [payload.message, payload.context, payload.conversation];
     const attachmentsField = payload.attachments ?? (fields.includes("attachments") ? "_attachments" : "attachments");
     const recapField = [...fields, attachmentsField].includes("recap") ? "_recap" : "recap";
+    const messagesField = [...fields, attachmentsField, recapField].includes("messages") ? "_messages" : "messages";
     const { authorName, referencedMessage } = message;
     const metadata = { authorId: message.authorId, authorName, referencedMessage };
+    const formatMessage = (entry: AgentDispatchRequest["message"]) => ({
+      id: entry.id,
+      authorId: entry.authorId,
+      authorName: entry.authorName,
+      referencedMessage: entry.referencedMessage,
+      content: entry.content,
+      createdAt: entry.createdAt,
+    });
+    const batched = messages && messages.length > 1 ? messages : undefined;
     const body = JSON.stringify({
-      [payload.message]: payload.messageFormat === "text"
-        ? message.content
-        : { id: message.id, ...metadata, content: message.content, createdAt: message.createdAt },
+      [payload.message]: payload.messageFormat === "text" ? message.content : formatMessage(message),
+      ...(batched ? {
+        [messagesField]: batched.map((entry) => ({
+          ...formatMessage(entry),
+          ...(entry.attachments?.length ? { attachments: entry.attachments } : {}),
+        })),
+      } : {}),
       [payload.context]: history,
       [payload.conversation]: {
         ...conversation,
@@ -87,7 +101,10 @@ export class RoutineWebhookGateway implements RoutineWebhookPort {
       ...(recap?.length ? { [recapField]: recap } : {}),
       ...(message.attachments?.length ? { [attachmentsField]: message.attachments } : {}),
     });
-    const idempotencyKey = createHash("sha256").update(JSON.stringify([conversation.key, message.id])).digest("hex");
+    const idempotencyIds = batched ? batched.map(({ id }) => id) : [message.id];
+    const idempotencyKey = createHash("sha256")
+      .update(JSON.stringify([conversation.key, ...idempotencyIds]))
+      .digest("hex");
     const headers = new Headers({ "content-type": "application/json", "idempotency-key": idempotencyKey });
     applyAuth(headers, body);
 

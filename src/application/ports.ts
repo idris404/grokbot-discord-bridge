@@ -31,9 +31,11 @@ export interface ChatPlatformPort {
 export interface AgentDispatchRequest {
   conversation: Conversation;
   message: InboundMessage;
+  messages?: readonly InboundMessage[];
   history: readonly ChatMessage[];
   receivedAt: number;
   source?: "message" | "command";
+  skipUserCooldown?: boolean;
   recap?: readonly ConversationExchange[];
   replyToMessageId?: string;
   reminder?: Reminder;

@@ -1,5 +1,6 @@
 import {
-  conversationKeyFor, resolveBotSelection, type BotRouting, type Conversation, type InboundMessage, type RateLimitDecision, type SlidingWindowRateLimit,
+  conversationKeyFor, resolveBotSelection, type BotRouting, type Conversation, type ConversationExchange,
+  type InboundMessage, type RateLimitDecision, type SlidingWindowRateLimit,
 } from "../domain/index.js";
 import {
   RoutineDeliveryError, type AgentDispatchRequest, type AgentGatewayPort, type ClockPort,
@@ -79,12 +80,12 @@ export class DispatchRoutineUseCase implements AgentGatewayPort, RoutineBudgetPo
 
     const pending = this.pendingByChannel.get(channelId) ?? Promise.resolve();
     const dispatch = pending.then(async () => {
-      const decision = this.limiter.tryRun(routineId, conversation.userId, this.clock.now());
+      const decision = request.skipUserCooldown
+        ? this.limiter.tryRunWithoutUserCooldown(routineId, this.clock.now())
+        : this.limiter.tryRun(routineId, conversation.userId, this.clock.now());
       if (decision !== "accepted") throw new RoutineRateLimitError(decision);
 
-      const recap = this.recap && this.recap.limit > 0
-        ? this.recap.repository.recordExchange(conversation, request.message, this.recap.limit)
-        : undefined;
+      const recap = this.recordRecap(conversation, request);
       const cancel = this.feedback?.start(request);
       try {
         await this.deliver({
@@ -107,6 +108,17 @@ export class DispatchRoutineUseCase implements AgentGatewayPort, RoutineBudgetPo
     } finally {
       if (this.pendingByChannel.get(channelId) === queueTail) this.pendingByChannel.delete(channelId);
     }
+  }
+
+  private recordRecap(conversation: Conversation, request: AgentDispatchRequest) {
+    if (!this.recap || this.recap.limit <= 0) return undefined;
+    const batch = request.messages?.length ? request.messages : [request.message];
+    let recap: readonly ConversationExchange[] | undefined;
+    for (const entry of batch) {
+      const prior = this.recap.repository.recordExchange(conversation, entry, this.recap.limit);
+      if (recap === undefined) recap = prior;
+    }
+    return recap;
   }
 
   private async deliver(request: AgentDispatchRequest): Promise<void> {

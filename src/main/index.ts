@@ -51,7 +51,9 @@ export async function startBridge(env: Readonly<Record<string, string | undefine
     () => pairingCodeFromBytes(randomBytes(dmPairingCodeLength)),
     { allowlist: config.allowlist },
   );
-  const handleInbound = new HandleInboundMessageUseCase(chat, gateway, conversations, clock, config, routing, randomUUID, dmPairing);
+  const handleInbound = new HandleInboundMessageUseCase(
+    chat, gateway, conversations, clock, config, routing, randomUUID, dmPairing, (message) => console.error(message),
+  );
   const authorize = new AuthorizeOutboundTarget(chat, conversations, config.allowlist);
   const app = createMcpApp({
     bearerToken: mcp.MCP_BEARER_TOKEN,
@@ -86,10 +88,18 @@ export async function startBridge(env: Readonly<Record<string, string | undefine
     );
     const server = serve({ fetch: app.fetch, hostname: mcp.MCP_HOST, port: mcp.MCP_PORT });
     if (!server.listening) await once(server, "listening");
+    let stopping: Promise<void> | undefined;
     return () => {
-      feedback.close();
-      chat.close();
-      server.close(() => conversations.close());
+      stopping ??= (async () => {
+        feedback.close();
+        try {
+          await handleInbound.close();
+        } finally {
+          chat.close();
+          server.close(() => conversations.close());
+        }
+      })();
+      return stopping;
     };
   } catch (error) {
     feedback.close();

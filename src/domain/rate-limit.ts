@@ -31,6 +31,10 @@ export class SlidingWindowRateLimit {
     return this.recordRun(routineId, at, userId);
   }
 
+  tryRunWithoutUserCooldown(routineId: string, at: number): RateLimitDecision {
+    return this.recordRun(routineId, at);
+  }
+
   tryRetry(routineId: string, at: number): RateLimitDecision {
     return this.recordRun(routineId, at);
   }

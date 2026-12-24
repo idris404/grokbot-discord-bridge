@@ -91,6 +91,16 @@ describe("reminder rate limits", () => {
     expect(policy.tryRun("second", "user", 3_600_000)).toBe("user-cooldown");
     expect(policy.tryRun("second", "user", 7_200_000)).toBe("accepted");
   });
+
+  it("bypasses per-user cooldown on tryRunWithoutUserCooldown while still enforcing routine and global hourly caps", () => {
+    const policy = new SlidingWindowRateLimit(3_000);
+    expect(policy.tryRun("first", "user", 0)).toBe("accepted");
+    expect(policy.tryRunWithoutUserCooldown("first", 100)).toBe("accepted");
+    for (let i = 2; i < 200; i++) expect(policy.tryRunWithoutUserCooldown("first", 100 + i)).toBe("accepted");
+    expect(policy.tryRunWithoutUserCooldown("first", 500)).toBe("routine-limit");
+    for (let i = 0; i < 100; i++) expect(policy.tryRunWithoutUserCooldown("second", 500 + i)).toBe("accepted");
+    expect(policy.tryRunWithoutUserCooldown("third", 700)).toBe("global-limit");
+  });
 });
 
 it("redacts known secrets, authorization tokens and Discord webhook URL tokens", () => {

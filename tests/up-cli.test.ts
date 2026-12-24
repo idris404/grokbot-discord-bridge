@@ -7,9 +7,9 @@ import { join, resolve } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import example from "../bots.config.example.json";
 import pkg from "../package.json";
-import { CONFIG_EXIT_CODE } from "../src/adapters/config/configuration-error.js";
+import { CONFIG_EXIT_CODE, ConfigurationError } from "../src/adapters/config/configuration-error.js";
 import { runTunnelUp } from "../src/main/cli/tunnel-up.js";
-import { computeBackoffMs, runUp, type StopSignal, type SupervisedChild } from "../src/main/cli/up.js";
+import { computeBackoffMs, runUp, validateBridgeConfig, type StopSignal, type SupervisedChild } from "../src/main/cli/up.js";
 
 const fakeDiscordToken = "fake-discord-bot-token";
 const fakeMcpToken = "fake-mcp-bearer-token-0123456789abcdef";
@@ -449,10 +449,126 @@ describe("supervised up command", () => {
     }
   });
 
-  it("loads valid config from .env with shell env precedence and does not mutate process.env", async () => {
+  it("applies .env precedence over missing, empty, or conflicting inherited ROUTINE_WEBHOOK_SECRET without mutating process.env", async () => {
     const entry = join(directory, "dist", "main", "run.js");
     await mkdir(join(directory, "dist", "main"), { recursive: true });
     await writeFile(entry, "// built\n");
+    const dotEnvSecret = "fake-dotenv-webhook-secret";
+    await writeFile(join(directory, ".env"), [
+      `DISCORD_BOT_TOKEN=${fakeDiscordToken}`,
+      `MCP_BEARER_TOKEN=${fakeMcpToken}`,
+      `ROUTINE_WEBHOOK_URL=${fakeWebhookUrl}`,
+      `ROUTINE_WEBHOOK_SECRET=${dotEnvSecret}`,
+      "",
+    ].join("\n"));
+
+    const inheritedCases: { name: string; env: NodeJS.ProcessEnv }[] = [
+      { name: "missing inherited secret", env: {} },
+      { name: "empty inherited secret", env: { ROUTINE_WEBHOOK_SECRET: "" } },
+      { name: "placeholder inherited secret", env: { ROUTINE_WEBHOOK_SECRET: "replace-with-webhook-token" } },
+      { name: "conflicting inherited secret", env: { ROUTINE_WEBHOOK_SECRET: "fake-inherited-webhook-secret" } },
+    ];
+
+    for (const testCase of inheritedCases) {
+      let seenBridgeEnv: NodeJS.ProcessEnv | undefined;
+      const spawnBridge = vi.fn((_entryPath: string, _dir: string, bridgeEnv: NodeJS.ProcessEnv) => {
+        seenBridgeEnv = bridgeEnv;
+        const child = new FakeChild();
+        queueMicrotask(() => child.finish(0));
+        return child;
+      });
+
+      const code = await runUp({
+        directory,
+        env: testCase.env,
+        print: () => {},
+        spawnBridge,
+      });
+
+      expect(code, testCase.name).toBe(0);
+      expect(spawnBridge, testCase.name).toHaveBeenCalledTimes(1);
+      expect(seenBridgeEnv?.ROUTINE_WEBHOOK_SECRET, testCase.name).toBe(dotEnvSecret);
+      expect(process.env.ROUTINE_WEBHOOK_SECRET).not.toBe(dotEnvSecret);
+    }
+
+    await expect(validateBridgeConfig(directory, { ROUTINE_WEBHOOK_SECRET: "replace-with-webhook-token" }))
+      .resolves.toBeUndefined();
+  });
+
+  it("lets .env placeholder or empty ROUTINE_WEBHOOK_SECRET override a valid inherited secret, while omitted keys fall back to inherited env", async () => {
+    const entry = join(directory, "dist", "main", "run.js");
+    await mkdir(join(directory, "dist", "main"), { recursive: true });
+    await writeFile(entry, "// built\n");
+
+    for (const [name, secretLine] of [
+      ["placeholder in .env", "ROUTINE_WEBHOOK_SECRET=replace-with-webhook-token"],
+      ["empty assignment in .env", "ROUTINE_WEBHOOK_SECRET="],
+    ] as const) {
+      const subDir = await mkdtemp(join(directory, "dotenv-override-"));
+      await writeFile(join(subDir, ".env"), [
+        `DISCORD_BOT_TOKEN=${fakeDiscordToken}`,
+        `MCP_BEARER_TOKEN=${fakeMcpToken}`,
+        `ROUTINE_WEBHOOK_URL=${fakeWebhookUrl}`,
+        secretLine,
+        "",
+      ].join("\n"));
+
+      const logs: string[] = [];
+      const spawnBridge = vi.fn(() => new FakeChild());
+      const wait = vi.fn(async () => {});
+
+      const code = await runUp({
+        directory: subDir,
+        env: { ROUTINE_WEBHOOK_SECRET: fakeWebhookSecret },
+        print: (line) => logs.push(line),
+        spawnBridge,
+        wait,
+      });
+
+      expect(code, name).toBe(CONFIG_EXIT_CODE);
+      expect(spawnBridge, name).not.toHaveBeenCalled();
+      expect(wait, name).not.toHaveBeenCalled();
+      expect(logs, name).toHaveLength(1);
+      expect(logs[0], name).toContain("ROUTINE_WEBHOOK_SECRET");
+      expect(logs[0], name).not.toContain(fakeWebhookSecret);
+      expect(logs[0], name).not.toContain("replace-with-webhook-token");
+      await expect(validateBridgeConfig(subDir, { ROUTINE_WEBHOOK_SECRET: fakeWebhookSecret }))
+        .rejects.toThrow(ConfigurationError);
+    }
+
+    await writeFile(join(directory, ".env"), [
+      `DISCORD_BOT_TOKEN=${fakeDiscordToken}`,
+      `MCP_BEARER_TOKEN=${fakeMcpToken}`,
+      `ROUTINE_WEBHOOK_URL=${fakeWebhookUrl}`,
+      "",
+    ].join("\n"));
+
+    let seenBridgeEnv: NodeJS.ProcessEnv | undefined;
+    const spawnBridge = vi.fn((_entryPath: string, _dir: string, bridgeEnv: NodeJS.ProcessEnv) => {
+      seenBridgeEnv = bridgeEnv;
+      const child = new FakeChild();
+      queueMicrotask(() => child.finish(0));
+      return child;
+    });
+
+    const fallbackCode = await runUp({
+      directory,
+      env: { ROUTINE_WEBHOOK_SECRET: fakeWebhookSecret },
+      print: () => {},
+      spawnBridge,
+    });
+
+    expect(fallbackCode).toBe(0);
+    expect(spawnBridge).toHaveBeenCalledTimes(1);
+    expect(seenBridgeEnv?.ROUTINE_WEBHOOK_SECRET).toBe(fakeWebhookSecret);
+  });
+
+  it("applies explicit --env-file precedence over ./.env and inherited env in preflight and fails with CONFIG_EXIT_CODE when missing", async () => {
+    const entry = join(directory, "dist", "main", "run.js");
+    await mkdir(join(directory, "dist", "main"), { recursive: true });
+    await writeFile(entry, "// built\n");
+    const explicitSecret = "fake-explicit-webhook-secret";
+
     await writeFile(join(directory, ".env"), [
       `DISCORD_BOT_TOKEN=${fakeDiscordToken}`,
       `MCP_BEARER_TOKEN=${fakeMcpToken}`,
@@ -460,8 +576,18 @@ describe("supervised up command", () => {
       "ROUTINE_WEBHOOK_SECRET=replace-with-webhook-token",
       "",
     ].join("\n"));
+    const customEnvPath = join(directory, "custom.env");
+    await writeFile(customEnvPath, [
+      `DISCORD_BOT_TOKEN=${fakeDiscordToken}`,
+      `MCP_BEARER_TOKEN=${fakeMcpToken}`,
+      `ROUTINE_WEBHOOK_URL=${fakeWebhookUrl}`,
+      `ROUTINE_WEBHOOK_SECRET=${explicitSecret}`,
+      "",
+    ].join("\n"));
 
-    const spawnBridge = vi.fn(() => {
+    let seenBridgeEnv: NodeJS.ProcessEnv | undefined;
+    const spawnBridge = vi.fn((_entryPath: string, _dir: string, bridgeEnv: NodeJS.ProcessEnv) => {
+      seenBridgeEnv = bridgeEnv;
       const child = new FakeChild();
       queueMicrotask(() => child.finish(0));
       return child;
@@ -469,14 +595,30 @@ describe("supervised up command", () => {
 
     const code = await runUp({
       directory,
-      env: { ROUTINE_WEBHOOK_SECRET: fakeWebhookSecret },
+      envFile: customEnvPath,
+      env: { ROUTINE_WEBHOOK_SECRET: "fake-inherited-webhook-secret" },
       print: () => {},
       spawnBridge,
     });
 
     expect(code).toBe(0);
     expect(spawnBridge).toHaveBeenCalledTimes(1);
-    expect(process.env.ROUTINE_WEBHOOK_SECRET).not.toBe(fakeWebhookSecret);
+    expect(seenBridgeEnv?.ROUTINE_WEBHOOK_SECRET).toBe(explicitSecret);
+
+    const missingLogs: string[] = [];
+    const missingSpawn = vi.fn(() => new FakeChild());
+    const missingCode = await runUp({
+      directory,
+      envFile: "does-not-exist.env",
+      env: validBridgeEnv,
+      print: (line) => missingLogs.push(line),
+      spawnBridge: missingSpawn,
+    });
+
+    expect(missingCode).toBe(CONFIG_EXIT_CODE);
+    expect(missingSpawn).not.toHaveBeenCalled();
+    expect(missingLogs).toHaveLength(1);
+    expect(missingLogs[0]).toContain("--env-file");
   });
 
   it("does not restart when a supervised bridge child exits with CONFIG_EXIT_CODE", async () => {
@@ -587,6 +729,8 @@ describe("supervised up command", () => {
     const entry = join(directory, "dist", "main", "run.js");
     const outputFile = join(directory, "child-env.json");
     await mkdir(join(directory, "dist", "main"), { recursive: true });
+    await writeFile(join(directory, "local.bots.json"), JSON.stringify(example));
+    await writeFile(join(directory, "explicit.bots.json"), JSON.stringify(example));
     await writeFile(join(directory, ".env"), [
       "BOTS_CONFIG_PATH=local.bots.json",
       "MCP_PORT=4041",
@@ -605,6 +749,7 @@ describe("supervised up command", () => {
     const code = await runUp({
       directory,
       env: {
+        ...validBridgeEnv,
         PATH: process.env.PATH,
         BOTS_CONFIG_PATH: "/other-bridge/missing.json",
         MCP_PORT: "3030",
@@ -627,6 +772,7 @@ describe("supervised up command", () => {
       directory,
       envFile: customEnvPath,
       env: {
+        ...validBridgeEnv,
         PATH: process.env.PATH,
         BOTS_CONFIG_PATH: "/other-bridge/missing.json",
         MCP_PORT: "3030",
@@ -860,6 +1006,7 @@ describe("supervised tunnel mode", () => {
 
   it("overlays .env over conflicting inherited tunnel and bridge settings", async () => {
     const options = await setup();
+    await writeFile(join(directory, "local.bots.json"), JSON.stringify(example));
     await writeFile(join(directory, ".env"), [
       "MCP_PORT=4049",
       "BOTS_CONFIG_PATH=local.bots.json",
@@ -921,5 +1068,49 @@ describe("supervised tunnel mode", () => {
     );
     expect(options.print.mock.calls.flat().join(" ")).not.toContain("synthetic-dotenv-ngrok-token");
     expect(options.print.mock.calls.flat().join(" ")).not.toContain("synthetic-inherited-ngrok-token");
+  });
+
+  it("applies .env ROUTINE_WEBHOOK_SECRET precedence in tunnel pre-start check before locking", async () => {
+    const options = await setup();
+    await writeFile(join(directory, ".env"), "ROUTINE_WEBHOOK_SECRET=\n");
+    const spawnBridge = vi.fn(() => new FakeChild());
+    const spawnTunnel = vi.fn(() => new FakeChild());
+
+    const emptyCode = await runTunnelUp("ngrok", {
+      ...options,
+      spawnBridge,
+      spawnTunnel,
+      fetcher: async () => Response.json({ ok: true }),
+    });
+
+    expect(emptyCode).toBe(CONFIG_EXIT_CODE);
+    expect(spawnBridge).not.toHaveBeenCalled();
+    expect(spawnTunnel).not.toHaveBeenCalled();
+    await expect(readFile(options.lockPath)).rejects.toMatchObject({ code: "ENOENT" });
+    expect(options.print).toHaveBeenCalledTimes(1);
+    const printed = String(options.print.mock.calls[0]?.[0] ?? "");
+    expect(printed).toContain("ROUTINE_WEBHOOK_SECRET");
+    expect(printed).not.toContain(fakeWebhookSecret);
+
+    const dotEnvSecret = "fake-dotenv-tunnel-webhook-secret";
+    await writeFile(join(directory, ".env"), `ROUTINE_WEBHOOK_SECRET=${dotEnvSecret}\n`);
+    let seenBridgeEnv: NodeJS.ProcessEnv | undefined;
+    const validSpawnBridge = vi.fn((_entryPath: string, _dir: string, bridgeEnv: NodeJS.ProcessEnv) => {
+      seenBridgeEnv = bridgeEnv;
+      queueMicrotask(() => options.signals.send("SIGTERM"));
+      return new FakeChild();
+    });
+
+    const validCode = await runTunnelUp("ngrok", {
+      ...options,
+      env: { ...options.env, ROUTINE_WEBHOOK_SECRET: "replace-with-webhook-token" },
+      spawnBridge: validSpawnBridge,
+      spawnTunnel: vi.fn(() => new FakeChild()),
+      fetcher: async () => Response.json({ ok: true }),
+    });
+
+    expect(validCode).toBe(0);
+    expect(validSpawnBridge).toHaveBeenCalledTimes(1);
+    expect(seenBridgeEnv?.ROUTINE_WEBHOOK_SECRET).toBe(dotEnvSecret);
   });
 });

@@ -4,7 +4,7 @@ import { createInterface } from "node:readline";
 import { parseArgs } from "node:util";
 import { Writable } from "node:stream";
 import { ConfigurationError } from "../adapters/config/configuration-error.js";
-import { createInviteUrl } from "../adapters/discord/invite-url.js";
+import { resolveInviteUrl } from "../adapters/discord/invite-url.js";
 import { runDoctor } from "./cli/doctor.js";
 import { runInit } from "./cli/init.js";
 import { runTunnelUp } from "./cli/tunnel-up.js";
@@ -21,7 +21,7 @@ function loadOptionalEnv() {
   }
 }
 
-const initUsage = "Usage: grokbot-discord-bridge init [--non-interactive] [--all-channels | --channel-id ID] [--guild-id ID] [--public-url URL] [--update] [--json]";
+const initUsage = "Usage: grokbot-discord-bridge init [--non-interactive] [--all-channels | --channel-id ID] [--guild-id ID] [--public-url URL] [--update] [--json] [--help]";
 
 async function init(args: string[]) {
   let values;
@@ -32,10 +32,15 @@ async function init(args: string[]) {
         "non-interactive": { type: "boolean" }, "all-channels": { type: "boolean" },
         "guild-id": { type: "string" }, "channel-id": { type: "string" }, "public-url": { type: "string" },
         update: { type: "boolean" }, json: { type: "boolean" },
+        help: { type: "boolean", short: "h" },
       },
     }));
   } catch {
     throw new ConfigurationError(initUsage);
+  }
+  if (values.help) {
+    console.log(initUsage);
+    return;
   }
   if (values["all-channels"] && values["channel-id"] !== undefined) throw new ConfigurationError(initUsage);
   const options = {
@@ -114,11 +119,7 @@ async function main([command, ...args]: string[]) {
     case "invite-url":
       if (args.length > 1) throw new ConfigurationError(usage);
       loadOptionalEnv();
-      try {
-        console.log(createInviteUrl(args[0] ?? process.env.DISCORD_APPLICATION_ID));
-      } catch {
-        throw new ConfigurationError("Provide a valid Discord application ID as an argument or DISCORD_APPLICATION_ID.");
-      }
+      console.log(await resolveInviteUrl(args[0], process.env, fetch));
       return;
     case "doctor":
       if (args.length && (args.length !== 2 || args[0] !== "--public-url" || !args[1]?.trim())) {

@@ -5,8 +5,10 @@ import { discordIdSchema, routineWebhookUrlSchema } from "../../adapters/config/
 import { ConfigurationError } from "../../adapters/config/configuration-error.js";
 import { parseMcpEnv } from "../../adapters/config/mcp-config.js";
 import { createInviteUrl } from "../../adapters/discord/invite-url.js";
-import { createDiscordSetupApi, isTextChannel, messageContentHint } from "../../adapters/discord/setup-api.js";
-import { assertEnvAbsent, publicBaseUrl, readEnvForUpdate, updateEnv, writeNewEnv } from "./settings.js";
+import { createDiscordSetupApi, isPlaceholderToken, isTextChannel, messageContentHint } from "../../adapters/discord/setup-api.js";
+import { publicBaseUrl, readEnvForUpdate, updateEnv, writeNewEnv } from "./settings.js";
+
+const exampleWebhookUrl = "https://example.invalid/routine";
 
 interface WizardIO {
   ask(prompt: string, secret?: boolean): Promise<string>;
@@ -107,25 +109,76 @@ interface InitOptions {
 
 export async function runInit(io: WizardIO, fetcher: typeof fetch, directory = ".", options: InitOptions = {}) {
   const path = join(directory, ".env");
-  if (!options.update) await assertEnvAbsent(path);
-  const original = options.update ? await readEnvForUpdate(path) : undefined;
+  const original = await readEnvForUpdate(path);
   const previous = original === undefined ? {} : parseEnv(original);
-  const env = { ...previous, ...options.env };
+  const providedEnv: Record<string, string> = {};
+  for (const [key, value] of Object.entries(options.env ?? {})) {
+    if (value !== undefined) providedEnv[key] = value;
+  }
+  const env: Readonly<Record<string, string | undefined>> = { ...previous, ...providedEnv };
   const print = (line: string) => { if (!options.json) io.print(line); };
   const input = async (value: string | undefined, prompt: string, secret = false) =>
     (value ?? (options.nonInteractive ? "" : await io.ask(prompt, secret))).trim();
 
   const token = await input(env.DISCORD_BOT_TOKEN, "Discord bot token (hidden): ", true);
-  if (!token || /\s/.test(token) || token.startsWith("replace-with-")) {
+  if (token && isPlaceholderToken(token)) {
+    throw new ConfigurationError("DISCORD_BOT_TOKEN is still set to an example placeholder. Replace it with your real Discord bot token from the application's Bot page.");
+  }
+  if (!token || /\s/.test(token)) {
     throw new ConfigurationError("Set DISCORD_BOT_TOKEN to the token from the application's Bot page.");
   }
+
+  const rawMcpToken = env.MCP_BEARER_TOKEN;
+  if (rawMcpToken !== undefined && rawMcpToken !== "") {
+    if (isPlaceholderToken(rawMcpToken)) {
+      throw new ConfigurationError("MCP_BEARER_TOKEN is still set to an example placeholder. Replace it with a real random token (at least 32 characters) or remove it so init can generate one.");
+    }
+    parseMcpEnv({ MCP_BEARER_TOKEN: rawMcpToken });
+  }
+
+  const envWebhookUrl = env.ROUTINE_WEBHOOK_URL ?? env.GROK_WEBHOOK_URL;
+  if (envWebhookUrl?.trim() === exampleWebhookUrl) {
+    throw new ConfigurationError("ROUTINE_WEBHOOK_URL is still set to the .env.example placeholder. Replace it with your real routine webhook URL or remove it to skip for now.");
+  }
+  const envWebhookSecret = env.ROUTINE_WEBHOOK_SECRET ?? env.GROK_WEBHOOK_TOKEN;
+  if (envWebhookSecret !== undefined && isPlaceholderToken(envWebhookSecret)) {
+    throw new ConfigurationError("ROUTINE_WEBHOOK_SECRET is still set to an example placeholder. Replace it with your real routine webhook secret or remove it to skip for now.");
+  }
+
+  const rawKnownAppId = env.DISCORD_APPLICATION_ID?.trim();
+  if (rawKnownAppId && !discordIdSchema.safeParse(rawKnownAppId).success) {
+    throw new ConfigurationError("Set DISCORD_APPLICATION_ID to a valid Discord application ID or remove it so init can derive it from Discord.");
+  }
+
   const discord = createDiscordSetupApi(token, fetcher);
-  const identity = await discord.identity().catch(() => {
+  await discord.botUser().catch(() => {
     throw new ConfigurationError("Discord could not verify the bot. Check the Bot token and your network connection.");
   });
-  const inviteUrl = createInviteUrl(identity.applicationId);
-  const identityResult = { applicationId: identity.applicationId, hasMessageContent: identity.hasMessageContent, inviteUrl };
-  if (!identity.hasMessageContent) print(messageContentHint);
+
+  let applicationId: string;
+  let hasMessageContent: boolean;
+  try {
+    ({ applicationId, hasMessageContent } = await discord.application());
+  } catch {
+    if (rawKnownAppId) {
+      applicationId = rawKnownAppId;
+      hasMessageContent = false;
+      print("Could not fetch Discord application details automatically; using configured DISCORD_APPLICATION_ID.");
+    } else if (!options.nonInteractive) {
+      print("Could not derive the Discord Application ID automatically from Discord. Enter it manually from the Discord Developer Portal.");
+      const manualAppId = (await io.ask("Discord application ID: ")).trim();
+      if (!discordIdSchema.safeParse(manualAppId).success) {
+        throw new ConfigurationError("Set DISCORD_APPLICATION_ID to a valid Discord application ID.");
+      }
+      applicationId = manualAppId;
+      hasMessageContent = false;
+    } else {
+      throw new ConfigurationError("Could not derive the Discord Application ID from Discord. Set DISCORD_APPLICATION_ID in .env or check your bot token and network connection.");
+    }
+  }
+  const inviteUrl = createInviteUrl(applicationId);
+  const identityResult = { applicationId, hasMessageContent, inviteUrl };
+  if (!hasMessageContent) print(messageContentHint);
   print(`Discord invite URL: ${inviteUrl}`);
 
   const listGuilds = () => discord.guilds().catch(() => {
@@ -167,20 +220,26 @@ export async function runInit(io: WizardIO, fetcher: typeof fetch, directory = "
     channelId = channel.id;
   }
 
-  const webhookUrl = await input(env.ROUTINE_WEBHOOK_URL ?? env.GROK_WEBHOOK_URL, "Routine webhook URL (Enter to skip): ");
+  const webhookUrl = await input(envWebhookUrl, "Routine webhook URL (Enter to skip): ");
+  if (webhookUrl === exampleWebhookUrl) {
+    throw new ConfigurationError("ROUTINE_WEBHOOK_URL is still set to the .env.example placeholder. Replace it with your real routine webhook URL or leave it blank to skip for now.");
+  }
   if (webhookUrl && !routineWebhookUrlSchema.safeParse(webhookUrl).success) {
     throw new ConfigurationError("Enter an HTTPS routine webhook URL or loopback HTTP URL.");
   }
-  const webhookSecret = await input(env.ROUTINE_WEBHOOK_SECRET ?? env.GROK_WEBHOOK_TOKEN, "Routine webhook secret (hidden, Enter to skip): ", true);
+  const webhookSecret = await input(envWebhookSecret, "Routine webhook secret (hidden, Enter to skip): ", true);
+  if (webhookSecret && isPlaceholderToken(webhookSecret)) {
+    throw new ConfigurationError("ROUTINE_WEBHOOK_SECRET is still set to an example placeholder. Replace it with your real routine webhook secret or leave it blank to skip for now.");
+  }
   const publicInput = await input(options.publicUrl ?? env.PUBLIC_BASE_URL, "Public base URL (Enter to skip): ");
   const publicUrl = publicInput ? publicBaseUrl(publicInput) : "<public-url>";
-  const mcpToken = env.MCP_BEARER_TOKEN ?? randomBytes(32).toString("hex");
+  const mcpToken = rawMcpToken !== undefined && rawMcpToken !== "" ? rawMcpToken : randomBytes(32).toString("hex");
   parseMcpEnv({ MCP_BEARER_TOKEN: mcpToken });
 
   const values: Record<string, string> = {
     ...previous,
     DISCORD_BOT_TOKEN: token,
-    DISCORD_APPLICATION_ID: identity.applicationId,
+    DISCORD_APPLICATION_ID: applicationId,
     DISCORD_GUILD_ID: guild.id,
     DISCORD_CHANNEL_ID: channelId,
     MCP_BEARER_TOKEN: mcpToken,

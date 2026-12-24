@@ -12,16 +12,6 @@ export function publicBaseUrl(value: string) {
   return url.origin + url.pathname.replace(/\/+$/, "");
 }
 
-export async function assertEnvAbsent(path: string) {
-  try {
-    await lstat(path);
-  } catch (error) {
-    if (error instanceof Error && "code" in error && error.code === "ENOENT") return;
-    throw error;
-  }
-  throw new ConfigurationError("An .env file already exists. Move it to a safe location before running init.");
-}
-
 function envLine(key: string, value: string) {
   if (!value.includes("\0")) {
     for (const quote of ["'", '"', "`"]) {
@@ -53,10 +43,10 @@ export async function readEnvForUpdate(path: string) {
     throw error;
   });
   if (!stat) return undefined;
-  if (!stat.isFile()) throw new ConfigurationError("Update requires a regular .env file.");
+  if (!stat.isFile()) throw new ConfigurationError("Init requires a regular .env file.");
   const file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
   try {
-    if (!(await file.stat()).isFile()) throw new ConfigurationError("Update requires a regular .env file.");
+    if (!(await file.stat()).isFile()) throw new ConfigurationError("Init requires a regular .env file.");
     return await file.readFile("utf8");
   } finally {
     await file.close();

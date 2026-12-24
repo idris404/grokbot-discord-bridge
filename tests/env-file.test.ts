@@ -4,7 +4,7 @@ import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { ConfigurationError } from "../src/adapters/config/configuration-error.js";
+import { CONFIG_EXIT_CODE, ConfigurationError } from "../src/adapters/config/configuration-error.js";
 import {
   extractEnvFileArgs,
   extractExecArgvEnvFiles,
@@ -328,7 +328,7 @@ describe("CLI and script env precedence", () => {
       encoding: "utf8",
       timeout: 8_000,
     });
-    expect(runResult.status).toBe(1);
+    expect(runResult.status).toBe(CONFIG_EXIT_CODE);
     expect(runResult.stderr).toContain("Bots configuration file not found. Check BOTS_CONFIG_PATH.");
 
     const startResult = spawnSync(process.execPath, ["--import", tsx, cliPath, "start"], {
@@ -341,7 +341,7 @@ describe("CLI and script env precedence", () => {
       encoding: "utf8",
       timeout: 8_000,
     });
-    expect(startResult.status).toBe(1);
+    expect(startResult.status).toBe(CONFIG_EXIT_CODE);
     expect(startResult.stderr).toContain("Bots configuration file not found. Check BOTS_CONFIG_PATH.");
 
     const missingExplicit = spawnSync(

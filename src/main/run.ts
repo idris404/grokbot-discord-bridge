@@ -1,9 +1,19 @@
 import { realpathSync } from "node:fs";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { ConfigurationError } from "../adapters/config/configuration-error.js";
+import { CONFIG_EXIT_CODE, ConfigurationError, formatConfigurationError } from "../adapters/config/configuration-error.js";
 import { extractEnvFileArgs, loadEnvOverlay, resolveEnvFileSpecs } from "../adapters/config/env-file.js";
 import { startBridge } from "./index.js";
+
+function handleStartupError(error: unknown) {
+  if (error instanceof ConfigurationError) {
+    console.error(formatConfigurationError(error));
+    process.exitCode = CONFIG_EXIT_CODE;
+  } else {
+    console.error("Bridge startup failed. Check the configuration and Discord credentials.");
+    process.exitCode = 1;
+  }
+}
 
 export async function runBridge(env: Readonly<Record<string, string | undefined>> = process.env) {
   try {
@@ -11,10 +21,7 @@ export async function runBridge(env: Readonly<Record<string, string | undefined>
     process.once("SIGINT", stop);
     process.once("SIGTERM", stop);
   } catch (error) {
-    console.error(error instanceof ConfigurationError
-      ? error.message
-      : "Bridge startup failed. Check the configuration and Discord credentials.");
-    process.exitCode = 1;
+    handleStartupError(error);
   }
 }
 
@@ -37,9 +44,6 @@ if (isDirectEntrypoint(import.meta.url)) {
     const { env } = loadEnvOverlay(process.env, explicit ? { envFiles: specs } : {});
     await runBridge(env);
   } catch (error) {
-    console.error(error instanceof ConfigurationError
-      ? error.message
-      : "Bridge startup failed. Check the configuration and Discord credentials.");
-    process.exitCode = 1;
+    handleStartupError(error);
   }
 }

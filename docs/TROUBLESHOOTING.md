@@ -19,6 +19,12 @@ Missing thread permissions are warnings in inline-only mode. When `.env` (or
 values) if inherited bridge environment variables are overridden by the env file
 or come only from the inherited environment.
 
+## Startup configuration errors
+
+`npm run up` and `grokbot-discord-bridge up` (including `--tunnel`) validate required bridge configuration before starting the supervisor—applying the same `.env` / `--env-file` precedence over inherited environment variables as the bridge itself (keys defined in the active env file win, including empty assignments such as `ROUTINE_WEBHOOK_SECRET=`, while omitted keys fall back to the inherited environment)—and stop without restarting if the bridge exits with configuration error code `78`.
+
+If `up` exits immediately mentioning a missing or invalid setting—such as `ROUTINE_WEBHOOK_SECRET`, `ROUTINE_WEBHOOK_URL`, `DISCORD_BOT_TOKEN`, `MCP_BEARER_TOKEN`, or a `bots.config.json` webhook secret—finish setup by adding real values to `.env` (or updating `bots.config.json`) with no `replace-with-...` placeholders, then start the bridge again. Secret values are never printed in error messages. Genuine runtime crashes still restart automatically with exponential backoff.
+
 ## Limits and caveats
 
 - The bridge enforces **200 attempts per rolling hour per routine** and **300 globally** in one process. It counts retries, serializes dispatches per destination, and applies the configured per-user cooldown. These counters restart with the process. The routine's own service limits may also apply.

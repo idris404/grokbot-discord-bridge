@@ -1,5 +1,9 @@
+import { resolve } from "node:path";
 import { loadBridgeConfig, type RoutineWebhookConfig } from "../../adapters/config/bridge-config.js";
 import { ConfigurationError } from "../../adapters/config/configuration-error.js";
+import {
+  bridgeEnvKeys, inspectEnvOverrides, loadEnvOverlay, type EnvFileSpec,
+} from "../../adapters/config/env-file.js";
 import { localMcpOrigin, parseMcpEnv, parseMcpListenEnv } from "../../adapters/config/mcp-config.js";
 import {
   createDiscordSetupApi, isTextChannel, messageContentHint, missingChannelPermissions,
@@ -201,19 +205,64 @@ async function checkWebhook(
   report("WARN", `Webhook for ${botId} responded to HEAD with ${status}`, "Reachable, delivery not verifiable.");
 }
 
+export interface DoctorOptions {
+  envFile?: string;
+  envFiles?: readonly EnvFileSpec[];
+}
+
 export async function runDoctor(
-  env: Environment, fetcher: typeof fetch, print: (line: string) => void, publicUrl?: string, directory = ".",
+  inheritedEnv: Environment,
+  fetcher: typeof fetch,
+  print: (line: string) => void,
+  publicUrl?: string,
+  directory = ".",
+  options: DoctorOptions = {},
 ) {
+  const { env, fileValues, loadedFiles, explicit } = loadEnvOverlay(inheritedEnv, {
+    directory,
+    envFile: options.envFile,
+    envFiles: options.envFiles,
+  });
   let failed = false;
   const report: Report = (verdict, label, hint) => {
     if (verdict === "FAIL") failed = true;
     print(`[${verdict}] ${label}${hint ? ` — ${hint}` : ""}`);
   };
 
+  const checkedKeys = new Set<string>();
+  const envLabel = loadedFiles.length === 1 && loadedFiles[0] === resolve(directory, ".env") ? ".env" : "the env file";
+  const reportEnvOverrides = (keys: Iterable<string>) => {
+    if (!loadedFiles.length) return;
+    const pending: string[] = [];
+    for (const key of keys) {
+      if (checkedKeys.has(key)) continue;
+      checkedKeys.add(key);
+      pending.push(key);
+    }
+    const { overridden, inheritedOnly } = inspectEnvOverrides(inheritedEnv, fileValues, pending);
+    for (const key of overridden) {
+      report("WARN", `${key} in the inherited environment is overridden by ${envLabel}`, `Unset ${key} in your shell if unintended.`);
+    }
+    for (const key of inheritedOnly) {
+      report("WARN", `${key} is inherited from the process environment and not set in ${envLabel}`, `Set ${key} in ${envLabel} or unset it in your shell.`);
+    }
+  };
+
+  reportEnvOverrides(bridgeEnvKeys);
+
   let config: BotsConfig | undefined;
   try {
     ({ config } = await loadBridgeConfig(env, directory));
     report("PASS", "Bridge configuration loaded");
+    const customSecretKeys: string[] = [];
+    for (const bot of Object.values(config.bots)) {
+      if (bot.webhook.auth.type === "bearer" || bot.webhook.auth.type === "header") {
+        customSecretKeys.push(bot.webhook.auth.tokenEnv);
+      } else if (bot.webhook.auth.type === "hmac-sha256") {
+        customSecretKeys.push(bot.webhook.auth.secretEnv);
+      }
+    }
+    reportEnvOverrides(customSecretKeys);
   } catch (error) {
     report("FAIL", "Bridge configuration", error instanceof ConfigurationError ? error.message : "Check .env and the bots configuration file.");
   }
@@ -250,7 +299,9 @@ export async function runDoctor(
     report("WARN", `${label} skipped`, "Fix the MCP environment first.");
   } else {
     const { probeStdio } = await import("./doctor-stdio.js");
-    const result = await probeStdio(mcpConfig, directory);
+    const result = explicit
+      ? await probeStdio(mcpConfig, directory, undefined, undefined, loadedFiles)
+      : await probeStdio(mcpConfig, directory);
     if (result === "pass") report("PASS", `${label} found discord_reply`);
     else report("FAIL", `${label} ${result === "timeout" ? "timed out" : "failed"}`,
       "Check the CLI build, running bridge, loopback listener and MCP_BEARER_TOKEN.");

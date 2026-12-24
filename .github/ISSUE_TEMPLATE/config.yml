@@ -1,0 +1,5 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Report a security vulnerability
+    url: https://github.com/idris404/grokbot-discord-bridge/security
+    about: Do not open a public issue for security vulnerabilities. Report them privately from the repository's Security tab.

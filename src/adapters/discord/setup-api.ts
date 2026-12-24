@@ -61,6 +61,16 @@ export function missingChannelPermissions(
   return Object.entries(channelPermissions).filter(([, bit]) => (flags & bit) === 0n).map(([name]) => name);
 }
 
+const applicationSchema = z.object({
+  id: discordIdSchema,
+  flags: z.number().int().optional(),
+});
+
+export function isPlaceholderToken(value: string): boolean {
+  const normalized = value.trim().toLowerCase();
+  return normalized.startsWith("replace-with-") || normalized === "replace-me" || normalized.startsWith("replace-me-");
+}
+
 export function createDiscordSetupApi(token: string, fetcher: typeof fetch) {
   async function get<T>(path: string, schema: z.ZodType<T>): Promise<T> {
     const response = await fetcher(`https://discord.com/api/v10${path}`, {
@@ -76,16 +86,28 @@ export function createDiscordSetupApi(token: string, fetcher: typeof fetch) {
     return schema.parse(await response.json());
   }
 
+  async function botUser() {
+    return get("/users/@me", z.object({ id: discordIdSchema, bot: z.literal(true) }));
+  }
+
+  async function application() {
+    const app = await get("/applications/@me", applicationSchema);
+    return {
+      applicationId: app.id,
+      hasMessageContent: ((app.flags ?? 0) & intentFlags) !== 0,
+    };
+  }
+
   return {
+    botUser,
+    application,
     async identity() {
-      const user = await get("/users/@me", z.object({ id: discordIdSchema, bot: z.literal(true) }));
-      const application = await get("/oauth2/applications/@me", z.object({
-        id: discordIdSchema, flags: z.number().int().optional(),
-      }));
+      const user = await botUser();
+      const app = await application();
       return {
         botId: user.id,
-        applicationId: application.id,
-        hasMessageContent: ((application.flags ?? 0) & intentFlags) !== 0,
+        applicationId: app.applicationId,
+        hasMessageContent: app.hasMessageContent,
       };
     },
     async guilds() {

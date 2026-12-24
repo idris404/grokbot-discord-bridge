@@ -460,6 +460,7 @@ describe("non-interactive init", () => {
     const { code, stdout, stderr } = await runCli(["init", ...flags], directory);
     expect(code).toBe(0);
     expect(stdout.trim()).toContain("Usage: grokbot-discord-bridge init");
+    expect(stdout).toContain("--env-file");
     expect(stdout).toContain("--non-interactive");
     expect(stdout).toContain("--help");
     expect(stderr).toBe("");
@@ -478,6 +479,61 @@ describe("non-interactive init", () => {
     expect(parsed.status).toBe("error");
     expect(parsed.message).toMatch(/MCP_BEARER_TOKEN.*placeholder/i);
     expect(stdout).not.toContain(botToken);
+  });
+
+  it("prefers existing .env values over conflicting inherited env without --update while honoring CLI flags", async () => {
+    const path = join(directory, ".env");
+    await writeFile(path, [
+      `DISCORD_BOT_TOKEN=${botToken}`,
+      `MCP_BEARER_TOKEN=${mcpToken}`,
+      `PUBLIC_BASE_URL=${publicUrl}`,
+      "MCP_PORT=4045",
+      "",
+    ].join("\n"));
+    const { fetcher } = fakeFetch();
+    const result = await runInit(fakeIO(), fetcher, directory, {
+      nonInteractive: true,
+      allChannels: true,
+      json: true,
+      env: {
+        DISCORD_BOT_TOKEN: "fake-inherited-bot-token",
+        MCP_BEARER_TOKEN: "fake-inherited-mcp-token-that-must-not-win-1234",
+        PUBLIC_BASE_URL: "https://other-bridge.example.invalid",
+        ROUTINE_WEBHOOK_URL: webhookUrl,
+        ROUTINE_WEBHOOK_SECRET: webhookSecret,
+      },
+    });
+    expect(result).toMatchObject({ status: "configured", mcpUrl: `${publicUrl}/mcp` });
+    expect(parseEnv(await readFile(path, "utf8"))).toMatchObject({
+      DISCORD_BOT_TOKEN: botToken,
+      MCP_BEARER_TOKEN: mcpToken,
+      PUBLIC_BASE_URL: publicUrl,
+      MCP_PORT: "4045",
+      ROUTINE_WEBHOOK_URL: webhookUrl,
+      ROUTINE_WEBHOOK_SECRET: webhookSecret,
+    });
+
+    const flagUrl = "https://cli-flag.example.invalid";
+    const flagged = await runInit(fakeIO(), fetcher, directory, {
+      nonInteractive: true,
+      update: true,
+      allChannels: true,
+      json: true,
+      publicUrl: flagUrl,
+      env: { PUBLIC_BASE_URL: "https://other-bridge.example.invalid" },
+    });
+    expect(flagged).toMatchObject({ status: "configured", mcpUrl: `${flagUrl}/mcp` });
+    expect(parseEnv(await readFile(path, "utf8")).PUBLIC_BASE_URL).toBe(flagUrl);
+
+    const customEnvPath = join(directory, "secondary.env");
+    await runInit(fakeIO(), fetcher, directory, {
+      nonInteractive: true,
+      allChannels: true,
+      json: true,
+      envFile: customEnvPath,
+      env,
+    });
+    expect(parseEnv(await readFile(customEnvPath, "utf8")).DISCORD_BOT_TOKEN).toBe(botToken);
   });
 });
 
@@ -679,5 +735,140 @@ describe("doctor", () => {
     expect(io.output()).toContain("[FAIL] Public /mcp authenticated initialize refused over cleartext HTTP");
     expect(calls.some(({ method, url }) => method === "POST" && url === "http://bridge.example.invalid/mcp")).toBe(false);
     expect(io.output()).not.toContain(mcpToken);
+  });
+
+  it("overlays .env over conflicting inherited BOTS_CONFIG_PATH, MCP_PORT, and secrets and warns without printing values", async () => {
+    const localBotsPath = "local.bots.json";
+    const customSecretEnv = "CUSTOM_ROUTINE_TOKEN";
+    await writeFile(join(directory, localBotsPath), JSON.stringify({
+      ...example,
+      allowlist: { dmUserIds: [], guilds: { [guildId]: { channelIds: [channelId] } } },
+      bots: {
+        primary: {
+          ...example.bots.primary,
+          webhook: {
+            ...example.bots.primary.webhook,
+            url: webhookUrl,
+            auth: { type: "bearer", tokenEnv: customSecretEnv },
+          },
+        },
+      },
+    }));
+    await writeFile(join(directory, ".env"), [
+      `DISCORD_BOT_TOKEN=${botToken}`,
+      `MCP_BEARER_TOKEN=${mcpToken}`,
+      `BOTS_CONFIG_PATH=${localBotsPath}`,
+      "MCP_PORT=4041",
+      "RECAP_LIMIT=10",
+      `PUBLIC_BASE_URL=${publicUrl}`,
+      `${customSecretEnv}=${webhookSecret}`,
+      "",
+    ].join("\n"));
+
+    const inheritedBotToken = "fake-inherited-discord-bot-token";
+    const inheritedMcpToken = "fake-inherited-mcp-bearer-token-do-not-print";
+    const inheritedBotsPath = "/other-bridge/missing-bots.config.json";
+    const inheritedPublicUrl = "https://other-bridge.example.invalid";
+    const inheritedCustomSecret = "fake-inherited-custom-routine-secret";
+    const inheritedSqlitePath = "/other-bridge/inherited.sqlite";
+
+    const { fetcher, calls } = fakeFetch(discordFixtures(), {
+      "GET http://127.0.0.1:4041/healthz": 200,
+      [`GET ${publicUrl}/healthz`]: 200,
+      [`GET ${publicUrl}/mcp`]: 401,
+      [`HEAD ${webhookUrl}`]: 204,
+    });
+    const io = fakeIO();
+
+    const exitCode = await runDoctor(
+      {
+        DISCORD_BOT_TOKEN: inheritedBotToken,
+        MCP_BEARER_TOKEN: inheritedMcpToken,
+        BOTS_CONFIG_PATH: inheritedBotsPath,
+        MCP_PORT: "3030",
+        PUBLIC_BASE_URL: inheritedPublicUrl,
+        [customSecretEnv]: inheritedCustomSecret,
+        RECAP_LIMIT: "10",
+        SQLITE_PATH: inheritedSqlitePath,
+        MCP_HOST: "127.0.0.1",
+      },
+      fetcher,
+      io.print,
+      undefined,
+      directory,
+    );
+
+    expect(exitCode).toBe(0);
+    const output = io.output();
+    expect(output).not.toContain("[FAIL]");
+    expect(calls.some(({ url }) => url === "http://127.0.0.1:4041/healthz")).toBe(true);
+    expect(calls.some(({ url }) => url === "http://127.0.0.1:3030/healthz")).toBe(false);
+
+    for (const key of ["DISCORD_BOT_TOKEN", "MCP_BEARER_TOKEN", "BOTS_CONFIG_PATH", "MCP_PORT", "PUBLIC_BASE_URL", customSecretEnv]) {
+      expect(output).toContain(`[WARN] ${key} in the inherited environment is overridden by .env`);
+    }
+    for (const key of ["SQLITE_PATH", "MCP_HOST"]) {
+      expect(output).toContain(`[WARN] ${key} is inherited from the process environment and not set in .env`);
+    }
+    expect(output).not.toContain("RECAP_LIMIT");
+    for (const secretOrValue of [
+      botToken,
+      mcpToken,
+      webhookSecret,
+      inheritedBotToken,
+      inheritedMcpToken,
+      inheritedBotsPath,
+      inheritedPublicUrl,
+      inheritedCustomSecret,
+      inheritedSqlitePath,
+    ]) {
+      expect(output).not.toContain(secretOrValue);
+    }
+  });
+
+  it("lets an explicit envFile win over ./.env while keeping --public-url precedence over the env file", async () => {
+    await writeFile(join(directory, ".env"), "MCP_PORT=3030\nDISCORD_BOT_TOKEN=fake-ignored-default\n");
+    const explicitPath = join(directory, "custom.env");
+    await writeFile(explicitPath, [
+      `DISCORD_BOT_TOKEN=${botToken}`,
+      `DISCORD_GUILD_ID=${guildId}`,
+      `DISCORD_CHANNEL_ID=${channelId}`,
+      `ROUTINE_WEBHOOK_URL=${webhookUrl}`,
+      `ROUTINE_WEBHOOK_SECRET=${webhookSecret}`,
+      `MCP_BEARER_TOKEN=${mcpToken}`,
+      "MCP_PORT=4042",
+      "PUBLIC_BASE_URL=https://ignored-from-env-file.example.invalid",
+      "",
+    ].join("\n"));
+
+    const { fetcher, calls } = fakeFetch(discordFixtures(), {
+      "GET http://127.0.0.1:4042/healthz": 200,
+      [`GET ${publicUrl}/healthz`]: 200,
+      [`GET ${publicUrl}/mcp`]: 401,
+      [`HEAD ${webhookUrl}`]: 204,
+    });
+    const io = fakeIO();
+
+    const exitCode = await runDoctor(
+      { MCP_PORT: "3030" },
+      fetcher,
+      io.print,
+      publicUrl,
+      directory,
+      { envFile: explicitPath },
+    );
+
+    expect(exitCode).toBe(0);
+    expect(io.output()).toContain("[WARN] MCP_PORT in the inherited environment is overridden by the env file");
+    expect(calls.some(({ url }) => url === "http://127.0.0.1:4042/healthz")).toBe(true);
+    expect(calls.some(({ url }) => url === `${publicUrl}/healthz`)).toBe(true);
+    expect(calls.some(({ url }) => url.includes("ignored-from-env-file"))).toBe(false);
+    expect(vi.mocked(probeStdio)).toHaveBeenLastCalledWith(
+      expect.objectContaining({ MCP_PORT: 4042, MCP_BEARER_TOKEN: mcpToken }),
+      directory,
+      undefined,
+      undefined,
+      [explicitPath],
+    );
   });
 });

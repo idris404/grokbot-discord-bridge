@@ -16,6 +16,15 @@ a routine with POST. Any HTTP response produces a warning because it confirms
 reachability only. The probe fails when it receives no HTTP response.
 Missing thread permissions are warnings in inline-only mode.
 
+## Common setup issues
+
+- **Private repository access (`git clone` fails):** This repository is private, so cloning without authenticated GitHub credentials fails. Have the repository owner invite the tester as a collaborator or provide a source archive; see [Repository access](MANUAL-SETUP.md#repository-access).
+- **Inherited environment variables on shared hosts:** On shared hosts or machines already running another bridge, inherited shell or host environment variables (such as `DISCORD_BOT_TOKEN`, `MCP_PORT`, `ROUTINE_WEBHOOK_URL`, `ROUTINE_WEBHOOK_SECRET`, or `BOTS_CONFIG_PATH`) can affect setup and runtime behavior. Check which bridge variable names are exported (without printing secret values) or run setup in a clean environment.
+- **Placeholder values from `.env.example`:** Copying `.env.example` populates `.env` with placeholder tokens (`replace-with-*`) and `https://example.invalid/routine`. Replace required placeholders and remove unused placeholder entries before starting the bridge or running `init --update`.
+- **Routine webhook secret not yet available after creation:** When Grok Bot creates a webhook-triggered routine, the webhook secret only becomes available to the agent on its next turn. Expect a short wait before the next turn, or have the bridge owner copy the URL and Bearer secret from the routine's **Webhook** section into `.env`.
+- **Running a second bridge on the same host:** Port `3030` can only serve one bridge daemon. Set a different `MCP_PORT` in the second checkout's `.env` (along with a separate `SQLITE_PATH`); both the daemon and the `mcp-stdio` proxy read `MCP_PORT` from `.env`.
+- **Providing `DISCORD_BOT_TOKEN` without echo:** Use a Grok Bot vault environment secret written with `umask 077`, or have the bridge owner enter the token in their own private terminal. See [Providing `DISCORD_BOT_TOKEN` without echo](MANUAL-SETUP.md#providing-discord_bot_token-without-echo).
+
 ## Limits and caveats
 
 - The bridge enforces **200 attempts per rolling hour per routine** and **300 globally** in one process. It counts retries, serializes dispatches per destination, and applies the configured per-user cooldown. These counters restart with the process. The routine's own service limits may also apply.

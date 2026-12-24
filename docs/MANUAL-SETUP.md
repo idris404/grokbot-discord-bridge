@@ -7,6 +7,10 @@ For interactive assistance, see [AGENT-SETUP.md](../AGENT-SETUP.md). For setting
 
 Run locally on an always-on machine with stdio on the same machine, or see the [deployment guide](DEPLOY.md) for GHCR images and paid, usage-based Railway and Fly.io hosting.
 
+## Repository access
+
+This repository is private, so `git clone` fails without authenticated GitHub credentials. To grant access, the repository owner either invites the tester as a GitHub collaborator (so they can clone with their own authenticated SSH or HTTPS credentials) or provides a source archive (for example a tarball or zip) to unpack on the bridge host.
+
 ## Setup wizard and diagnostics
 
 From a checkout, use Node 24 or later:
@@ -58,6 +62,27 @@ Use `--update` to replace the bridge setup values in an existing regular
 you supply a replacement. It rewrites dotenv formatting and uses one guild
 and channel selection in place of any previous plural lists.
 
+### Providing `DISCORD_BOT_TOKEN` without echo
+
+Keep the bot token out of chat, command arguments, output, logs, and screenshots.
+
+- **Grok Bot vault environment secret (owner + agent):** The bridge owner stores the token in the Grok Bot vault as an environment secret (for example `TEST_DISCORD_BOT_TOKEN`). The agent then writes it into `.env` on the bridge host without echoing or printing it:
+
+  ```sh
+  (umask 077 && printf 'DISCORD_BOT_TOKEN=%s\n' "${TEST_DISCORD_BOT_TOKEN:?}" >> .env)
+  chmod 600 .env
+  ```
+
+  If `.env` already has a `DISCORD_BOT_TOKEN` line, remove or replace that line first instead of appending a duplicate, or supply `DISCORD_BOT_TOKEN` via the environment when running `init --non-interactive --update`. Never print the variable or dump `.env`.
+- **Private-terminal alternative (typed by the bridge owner):** On the bridge host, the bridge owner—not the agent, and never in chat—enters the token directly in their own private `bash` terminal so keystrokes are not echoed:
+
+  ```sh
+  umask 077
+  read -rsp 'Discord bot token: ' T; printf 'DISCORD_BOT_TOKEN=%s\n' "$T" >> .env; unset T
+  ```
+
+  Run `chmod 600 .env` if `.env` already existed. Because `.env` now exists, pass `--update` when running `init` next so it preserves the token and fills in the remaining settings.
+
 ## 1. Create and install a Discord app manually
 
 1. Create an application in the [Discord Developer Portal](https://discord.com/developers/applications). Make sure the app has a bot user and **Guild Install** is enabled. Copy the **Application ID** and enter the **Bot token** privately in the hidden wizard prompt or the bridge host's mode-600 `.env`. Reset a deployed bot's token only if you intend to rotate it. Use a test server and an account that can install the app there. [Discord application setup](https://docs.discord.com/developers/quick-start/getting-started)
@@ -77,9 +102,15 @@ and channel selection in place of any previous plural lists.
 
 Follow the [configuration reference](CONFIGURATION.md#2-configure-the-bridge).
 
+If you copy `.env.example` to `.env` instead of letting `init` create a fresh file, note that `.env.example` contains placeholder values (such as `replace-with-*` tokens and `https://example.invalid/routine`). Replace every required placeholder and remove unused placeholder entries before running `init --update` or starting the bridge.
+
+On shared hosts, inherited shell or host environment variables can affect setup and runtime commands; see [Troubleshooting](TROUBLESHOOTING.md#common-setup-issues).
+
 ## 3. Configure the Grok Bot routine webhook
 
 Follow the [webhook configuration reference](CONFIGURATION.md#3-configure-the-grok-bot-routine-webhook).
+
+When Grok Bot creates a webhook-triggered routine during setup, the routine webhook secret only becomes available to the agent on its next turn after the routine is created. Expect a short wait before that next turn, or have the bridge owner copy the URL and Bearer secret from the routine's **Webhook** section directly into `ROUTINE_WEBHOOK_URL` and `ROUTINE_WEBHOOK_SECRET` in `.env`.
 
 ## 4. Start the bridge and connect MCP
 
@@ -114,6 +145,8 @@ Keep one daemon running. Check that `node dist/main/cli.js --help` lists `mcp-st
 ```
 
 Omit the first argument if the connector runs in the bridge directory. Keep the file private (mode 600). The proxy reads `MCP_BEARER_TOKEN` and the listener settings locally. Match the daemon’s port and allow loopback if you restrict `MCP_ALLOWED_IPS`. Run `node dist/main/cli.js doctor` on the host. A skipped public check is expected. Verify the saved connector can list `discord_reply`.
+
+To run a second bridge on the same machine (for example, a test instance alongside an existing bridge on port `3030`), set a different `MCP_PORT` in the second checkout's `.env` (such as `MCP_PORT=3031`) and use a separate checkout directory and `SQLITE_PATH`. Both the bridge daemon (`npm start` or `npm run up`) and the `mcp-stdio` proxy read `MCP_PORT` from `.env`, so setting it there keeps both aligned; verify health at `http://127.0.0.1:<MCP_PORT>/healthz`.
 
 ### Remote Streamable HTTP
 

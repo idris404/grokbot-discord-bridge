@@ -51,9 +51,11 @@ For zero-JSON mode, leave `BOTS_CONFIG_PATH` unset and omit `bots.config.json`. 
 
 ### Deploy on Railway template and button (paid, usage-based option)
 
-**Deploy on Railway (paid)** · Button placeholder. The repository and GHCR image
-are private. The public template and its deploy button will be published at
-public launch. Always-on compute and the persistent volume incur usage charges.
+No **Deploy on Railway** button or published Railway template is available yet. Deploy
+from this GitHub repository by following the manual Railway steps above, or configure a
+template from the specification below. If the GHCR image is not public, build the image
+from source with the root `Dockerfile`. Always-on compute and the persistent volume
+incur usage charges.
 
 Configure the template in Railway's editor using the following specification.
 The GitHub service uses the checked-in [railway.json](../railway.json). [Railway template creation](https://docs.railway.com/templates/create)
@@ -71,9 +73,8 @@ The GitHub service uses the checked-in [railway.json](../railway.json). [Railway
 | Required deployer inputs | `DISCORD_BOT_TOKEN`, `DISCORD_GUILD_ID`, `ROUTINE_WEBHOOK_URL`, `ROUTINE_WEBHOOK_SECRET` |
 | Optional deployer input | `DISCORD_DM_USER_ID` |
 
-At launch, replace the placeholders in the README and this guide with Railway's
-generated **Deploy on Railway** button and verified template URL. Keep the paid
-hosting label visible.
+If a Railway template is published later, add its generated **Deploy on Railway**
+button and verified template URL here. Keep the paid hosting label visible.
 
 ## Fly.io — paid, usage-based
 

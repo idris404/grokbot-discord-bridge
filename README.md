@@ -81,6 +81,8 @@ server install authorization, approval cards, and the first DM to me.
 2. Approve routine creation, then copy its webhook URL and key into the bridge's private configuration.
 3. Approve the MCP connector, DM the Discord bot, and confirm the pairing code so Grok Bot can approve it.
 
+The same prompt is available on its own in [GROKBOT-INSTALL.md](GROKBOT-INSTALL.md).
+
 ## What it does
 
 - Routes Discord mentions, DMs, and slash commands to configured Grok Bot routines, with per-server, channel, role, and DM allowlists.
@@ -90,8 +92,6 @@ server install authorization, approval cards, and the first DM to me.
 ## Go further
 
 Use stdio on the same machine. For a remote connector, use ngrok or Tailscale Funnel, or host the bridge on Railway or Fly.io for 24/7 availability.
-
-**Deploy on Railway (paid)** · Button placeholder until public launch. [Railway template specification](docs/DEPLOY.md#deploy-on-railway-template-and-button-paid-usage-based-option).
 
 | Guide | Covers |
 | --- | --- |

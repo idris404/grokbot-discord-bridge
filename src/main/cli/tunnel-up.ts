@@ -2,10 +2,11 @@ import { spawn } from "node:child_process";
 import { mkdir, rmdir } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
-import { ConfigurationError } from "../../adapters/config/configuration-error.js";
+import { CONFIG_EXIT_CODE, ConfigurationError, formatConfigurationError } from "../../adapters/config/configuration-error.js";
+import { loadEnvOverlay } from "../../adapters/config/env-file.js";
 import { parseMcpListenEnv } from "../../adapters/config/mcp-config.js";
 import { publicBaseUrl } from "./settings.js";
-import { runUp, supervise, type SupervisedChild, type UpOptions } from "./up.js";
+import { runUp, supervise, validateEffectiveBridgeConfig, type SupervisedChild, type UpOptions } from "./up.js";
 
 export type TunnelProvider = "ngrok" | "tailscale";
 
@@ -82,13 +83,44 @@ function quietSpawn(command: string, args: string[], cwd: string, env: NodeJS.Pr
 }
 
 export async function runTunnelUp(provider: TunnelProvider, options: TunnelOptions = {}): Promise<number> {
-  const env = options.env ?? process.env;
   const directory = resolve(options.directory ?? ".");
+  const out = options.print ?? ((line: string) => console.error(line));
+  const envOptions = { envFile: options.envFile, envFiles: options.envFiles };
+  let env: NodeJS.ProcessEnv;
+  let loadedFiles: string[];
+  let explicit: boolean;
+  try {
+    ({ env, loadedFiles, explicit } = loadEnvOverlay(options.env ?? process.env, {
+      directory,
+      ...envOptions,
+    }));
+  } catch (error) {
+    if (error instanceof ConfigurationError) {
+      out(formatConfigurationError(error));
+      return CONFIG_EXIT_CODE;
+    }
+    throw error;
+  }
+  const childEnvFileArgs = explicit ? loadedFiles.flatMap((filePath) => ["--env-file", filePath]) : [];
   const { args, target, publicUrl, tunnelEnv } = tunnelSettings(provider, env);
   const lockPath = options.lockPath ?? join(homedir(), ".grokbot-discord-bridge-tunnel.lock");
   const fetcher = options.fetcher ?? fetch;
   const spawnTunnel = options.spawnTunnel ?? quietSpawn;
-  const out = options.print ?? ((line: string) => console.error(line));
+
+  try {
+    if (options.validateConfig) {
+      await options.validateConfig(directory, env, envOptions);
+    } else {
+      await validateEffectiveBridgeConfig(directory, env);
+    }
+  } catch (error) {
+    if (error instanceof ConfigurationError) {
+      out(formatConfigurationError(error));
+      return CONFIG_EXIT_CODE;
+    }
+    throw error;
+  }
+
   let remainingLines = 100;
   const print = (line: string) => {
     if (remainingLines === 0) return;
@@ -121,9 +153,10 @@ export async function runTunnelUp(provider: TunnelProvider, options: TunnelOptio
     const results = await Promise.allSettled([
       run(() => runUp({
         ...common,
+        validateConfig: async () => {},
         restartOnCleanExit: true,
         spawnBridge: options.spawnBridge ?? ((entryPath, cwd, bridgeEnv) =>
-          quietSpawn(process.execPath, ["--env-file-if-exists=.env", entryPath], cwd, bridgeEnv)),
+          quietSpawn(process.execPath, [entryPath, ...childEnvFileArgs], cwd, bridgeEnv)),
         health: (signal) => probeHealth(fetcher, `${target}/healthz`, signal),
       })),
       run(() => supervise({

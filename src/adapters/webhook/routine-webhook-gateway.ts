@@ -2,6 +2,7 @@ import { createHash, createHmac } from "node:crypto";
 import { setTimeout as sleep } from "node:timers/promises";
 import { RoutineDeliveryError, type AgentDispatchRequest, type ClockPort, type RoutineWebhookPort } from "../../application/index.js";
 import type { RoutineWebhookConfig } from "../config/bridge-config.js";
+import { ConfigurationError } from "../config/configuration-error.js";
 
 function retryAfterMs(value: string | null, now: number): number {
   if (!value) return 0;
@@ -13,7 +14,7 @@ function retryAfterMs(value: string | null, now: number): number {
 function requireSecret(env: Readonly<Record<string, string | undefined>>, name: string): string {
   const value = Object.hasOwn(env, name) ? env[name] : undefined;
   if (!value?.trim() || value.startsWith("replace-with-")) {
-    throw new Error(`Missing routine webhook secret (${name})`);
+    throw new ConfigurationError(`Missing routine webhook secret (${name})`);
   }
   return value;
 }
@@ -34,7 +35,7 @@ function prepareAuth(
   try {
     new Headers({ [name]: value });
   } catch {
-    throw new Error("Invalid routine webhook credential");
+    throw new ConfigurationError("Invalid routine webhook credential");
   }
   return (headers) => headers.set(name, value);
 }

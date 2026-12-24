@@ -88,6 +88,71 @@ it("forwards authenticated initialize and tools/list with their original IDs and
   }
 }, 10_000);
 
+it("prefers .env over a conflicting inherited MCP_BEARER_TOKEN and MCP_PORT", async () => {
+  const app = testBridge();
+  const conflictingToken = "fake-vault-token-that-must-be-overridden-by-dotenv";
+  const headers: (string | null)[] = [];
+  const server = await listen((request) => {
+    headers.push(request.headers.get("authorization"));
+    return app.fetch(request);
+  });
+  try {
+    await writeFile(join(cwd, ".env"), `MCP_BEARER_TOKEN=${token}\nMCP_PORT=${server.port}\n`);
+    const result = await run(
+      { MCP_BEARER_TOKEN: conflictingToken, MCP_PORT: "1", MCP_HOST: "127.0.0.1" },
+      [initialize, { jsonrpc: "2.0", method: "notifications/initialized" }, list],
+    );
+    expect(result.code, result.stderr).toBe(0);
+    expect(headers.every((value) => value === `Bearer ${token}`)).toBe(true);
+    expect(result.stdout + result.stderr).not.toContain(conflictingToken);
+    const replies = result.stdout.trim().split("\n").map((line) => JSON.parse(line));
+    expect(replies.find(({ id }) => id === "list").result.tools).toContainEqual(expect.objectContaining({ name: "discord_reply" }));
+  } finally {
+    server.close();
+  }
+}, 10_000);
+
+it("prefers an explicit --env-file (CLI flag or Node flag) over inherited env and local .env", async () => {
+  const app = testBridge();
+  const conflictingToken = "fake-vault-token-that-must-not-be-used-here-1234";
+  const otherDir = await mkdtemp(join(tmpdir(), "bridge-stdio-explicit-"));
+  const explicitEnvPath = join(otherDir, "bridge.env");
+  const server = await listen((request) => app.fetch(request));
+  try {
+    await writeFile(join(cwd, ".env"), `MCP_BEARER_TOKEN=${conflictingToken}\nMCP_PORT=1\n`);
+    await writeFile(explicitEnvPath, `MCP_BEARER_TOKEN=${token}\nMCP_PORT=${server.port}\n`);
+
+    for (const args of [
+      [...cli, "mcp-stdio", "--env-file", explicitEnvPath],
+      [`--env-file=${explicitEnvPath}`, ...cli, "mcp-stdio"],
+    ]) {
+      const child = spawn(process.execPath, args, {
+        cwd,
+        env: { MCP_BEARER_TOKEN: conflictingToken, MCP_PORT: "1" },
+        timeout: 8_000,
+      });
+      let stdout = "";
+      let stderr = "";
+      child.stdout.on("data", (chunk) => { stdout += chunk; });
+      child.stderr.on("data", (chunk) => { stderr += chunk; });
+      child.stdin.end(
+        [initialize, { jsonrpc: "2.0", method: "notifications/initialized" }, list]
+          .map((message) => JSON.stringify(message) + "\n")
+          .join(""),
+      );
+      const [code] = await once(child, "close");
+      expect(code, stderr).toBe(0);
+      expect(stdout + stderr).not.toContain(token);
+      expect(stdout + stderr).not.toContain(conflictingToken);
+      const replies = stdout.trim().split("\n").map((line) => JSON.parse(line));
+      expect(replies.find(({ id }) => id === "list").result.tools).toContainEqual(expect.objectContaining({ name: "discord_reply" }));
+    }
+  } finally {
+    server.close();
+    await rm(otherDir, { recursive: true, force: true });
+  }
+}, 15_000);
+
 it.each([401, 403, 200])("never prints a credential reflected in HTTP %i", async (status) => {
   const server = await listen(() => Response.json({ jsonrpc: "2.0", id: 1, result: { leaked: token } }, { status }));
   try {

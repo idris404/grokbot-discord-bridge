@@ -1,29 +1,23 @@
 #!/usr/bin/env node
-import { loadEnvFile } from "node:process";
 import { createInterface } from "node:readline";
 import { parseArgs } from "node:util";
 import { Writable } from "node:stream";
 import { ConfigurationError } from "../adapters/config/configuration-error.js";
-import { createInviteUrl } from "../adapters/discord/invite-url.js";
+import {
+  extractEnvFileArgs, extractExecArgvEnvFiles, loadEnvOverlay, resolveEnvFileSpecs,
+} from "../adapters/config/env-file.js";
+import { resolveInviteUrl } from "../adapters/discord/invite-url.js";
 import { runDoctor } from "./cli/doctor.js";
 import { runInit } from "./cli/init.js";
 import { runTunnelUp } from "./cli/tunnel-up.js";
 import { runUp } from "./cli/up.js";
 
-const usage = "Usage: grokbot-discord-bridge <start | mcp-stdio | up [--tunnel ngrok|tailscale] | invite-url [appId] | init | doctor [--public-url URL]>";
+const usage = "Usage: grokbot-discord-bridge [--env-file PATH] <start | mcp-stdio | up [--tunnel ngrok|tailscale] | invite-url [appId] | init | doctor [--public-url URL]>";
 
-function loadOptionalEnv() {
-  try {
-    loadEnvFile(".env");
-  } catch (error) {
-    if (error instanceof Error && "code" in error && error.code === "ENOENT") return;
-    throw new ConfigurationError("Could not read .env. Check that the file is readable.");
-  }
-}
+const initUsage = "Usage: grokbot-discord-bridge init [--env-file PATH] [--non-interactive] [--all-channels | --channel-id ID] [--guild-id ID] [--public-url URL] [--update] [--json] [--help]";
 
-const initUsage = "Usage: grokbot-discord-bridge init [--non-interactive] [--all-channels | --channel-id ID] [--guild-id ID] [--public-url URL] [--update] [--json]";
-
-async function init(args: string[]) {
+async function init(args: string[], cliEnvFiles: readonly string[]) {
+  if (cliEnvFiles.length > 1) throw new ConfigurationError("Specify at most one --env-file with init.");
   let values;
   try {
     ({ values } = parseArgs({
@@ -32,16 +26,26 @@ async function init(args: string[]) {
         "non-interactive": { type: "boolean" }, "all-channels": { type: "boolean" },
         "guild-id": { type: "string" }, "channel-id": { type: "string" }, "public-url": { type: "string" },
         update: { type: "boolean" }, json: { type: "boolean" },
+        help: { type: "boolean", short: "h" },
       },
     }));
   } catch {
     throw new ConfigurationError(initUsage);
   }
+  if (values.help) {
+    console.log(initUsage);
+    return;
+  }
   if (values["all-channels"] && values["channel-id"] !== undefined) throw new ConfigurationError(initUsage);
+  const execEnvFiles = extractExecArgvEnvFiles(process.execArgv);
+  const initEnv = cliEnvFiles.length === 0 && execEnvFiles.length > 0
+    ? loadEnvOverlay(process.env, { envFiles: execEnvFiles }).env
+    : process.env;
   const options = {
     nonInteractive: values["non-interactive"], allChannels: values["all-channels"],
     update: values.update, json: values.json, guildId: values["guild-id"],
-    channelId: values["channel-id"], publicUrl: values["public-url"], env: process.env,
+    channelId: values["channel-id"], publicUrl: values["public-url"],
+    envFile: cliEnvFiles[0], env: initEnv,
   };
   if (values.json && !values["non-interactive"]) throw new ConfigurationError("--json requires --non-interactive.");
   if (values["non-interactive"]) {
@@ -76,7 +80,12 @@ async function interactiveInit(options: Parameters<typeof runInit>[3]) {
   }
 }
 
-async function main([command, ...args]: string[]) {
+async function main(argv: string[]) {
+  const { envFiles: cliEnvFiles, rest } = extractEnvFileArgs(argv);
+  const [command, ...args] = rest;
+  const { specs, explicit } = resolveEnvFileSpecs({ cliEnvFiles, execArgv: process.execArgv });
+  const envOptions = explicit ? { envFiles: specs } : {};
+
   switch (command) {
     case undefined:
     case "--help":
@@ -84,51 +93,57 @@ async function main([command, ...args]: string[]) {
       console.log(usage);
       return;
     case "init":
-      await init(args);
+      await init(args, cliEnvFiles);
       return;
     case "mcp-stdio": {
       if (args.length) throw new ConfigurationError(usage);
-      loadOptionalEnv();
+      const { env } = loadEnvOverlay(process.env, envOptions);
       const { runMcpStdio } = await import("./cli/mcp-stdio.js");
-      await runMcpStdio(process.env);
+      await runMcpStdio(env);
       return;
     }
-    case "start":
+    case "start": {
       if (args.length) throw new ConfigurationError(usage);
-      loadOptionalEnv();
-      await import("./run.js");
+      const { env } = loadEnvOverlay(process.env, envOptions);
+      const { runBridge } = await import("./run.js");
+      await runBridge(env);
       return;
+    }
     case "up": {
       if (!args.length) {
-        process.exitCode = await runUp();
+        process.exitCode = await runUp(envOptions);
         return;
       }
       const provider = args[1];
       if (args.length !== 2 || args[0] !== "--tunnel" || (provider !== "ngrok" && provider !== "tailscale")) {
         throw new ConfigurationError(usage);
       }
-      loadOptionalEnv();
-      process.exitCode = await runTunnelUp(provider);
+      process.exitCode = await runTunnelUp(provider, envOptions);
       return;
     }
-    case "invite-url":
+    case "invite-url": {
       if (args.length > 1) throw new ConfigurationError(usage);
-      loadOptionalEnv();
-      try {
-        console.log(createInviteUrl(args[0] ?? process.env.DISCORD_APPLICATION_ID));
-      } catch {
-        throw new ConfigurationError("Provide a valid Discord application ID as an argument or DISCORD_APPLICATION_ID.");
-      }
+      const { env } = loadEnvOverlay(process.env, envOptions);
+      console.log(await resolveInviteUrl(args[0], env, fetch));
       return;
+    }
     case "doctor":
       if (args.length && (args.length !== 2 || args[0] !== "--public-url" || !args[1]?.trim())) {
         throw new ConfigurationError(usage);
       }
-      loadOptionalEnv();
-      process.exitCode = await runDoctor(process.env, fetch, console.log, args[1]);
+      process.exitCode = await runDoctor(process.env, fetch, console.log, args[1], ".", envOptions);
       return;
     default:
       throw new ConfigurationError(usage);
+  }
+}
+
+function wantsJsonInitError(argv: readonly string[]): boolean {
+  try {
+    const { rest } = extractEnvFileArgs(argv);
+    return rest[0] === "init" && rest.slice(1).includes("--json");
+  } catch {
+    return argv.includes("init") && argv.includes("--json");
   }
 }
 
@@ -136,7 +151,7 @@ try {
   await main(process.argv.slice(2));
 } catch (error) {
   const message = error instanceof ConfigurationError ? error.message : "Command failed. Check input, network access, and .env permissions.";
-  if (process.argv[2] === "init" && process.argv.slice(3).includes("--json")) {
+  if (wantsJsonInitError(process.argv.slice(2))) {
     console.log(JSON.stringify({ status: "error", message }));
   } else console.error(message);
   process.exitCode = 1;

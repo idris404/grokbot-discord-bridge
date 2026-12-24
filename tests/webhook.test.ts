@@ -2,6 +2,7 @@ import { createHmac } from "node:crypto";
 import { describe, expect, it, vi } from "vitest";
 import example from "../bots.config.example.json";
 import { parseBotsConfig, type RoutineWebhookConfig } from "../src/adapters/config/bridge-config.js";
+import { ConfigurationError } from "../src/adapters/config/configuration-error.js";
 import { RoutineWebhookGateway } from "../src/adapters/webhook/routine-webhook-gateway.js";
 import type { AgentDispatchRequest } from "../src/application/index.js";
 
@@ -156,8 +157,21 @@ describe("routine webhook adapter", () => {
     expect(wait).not.toHaveBeenCalled();
   });
 
-  it("rejects missing credentials at construction without exposing values", () => {
-    expect(() => new RoutineWebhookGateway({ primary: { webhook } }, {}, { now: () => 0 })).toThrow("Missing routine webhook secret");
+  it("rejects missing or header-invalid credentials as ConfigurationError without exposing values", () => {
+    expect(() => new RoutineWebhookGateway({ primary: { webhook } }, {}, { now: () => 0 }))
+      .toThrow(ConfigurationError);
+    expect(() => new RoutineWebhookGateway({ primary: { webhook } }, {}, { now: () => 0 }))
+      .toThrow("Missing routine webhook secret");
+    const badSecret = "synthetic-bad-secret\r\nX-Injected: 1";
+    let caught: unknown;
+    try {
+      new RoutineWebhookGateway({ primary: { webhook } }, { [tokenEnv]: badSecret }, { now: () => 0 });
+    } catch (error) {
+      caught = error;
+    }
+    expect(caught).toBeInstanceOf(ConfigurationError);
+    expect((caught as Error).message).toBe("Invalid routine webhook credential");
+    expect((caught as Error).message).not.toContain("synthetic-bad-secret");
   });
 });
 

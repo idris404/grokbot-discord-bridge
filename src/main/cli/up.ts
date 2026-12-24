@@ -4,6 +4,11 @@ import { join, resolve } from "node:path";
 import { clearTimeout, setTimeout } from "node:timers";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
+import { loadBridgeConfig } from "../../adapters/config/bridge-config.js";
+import { CONFIG_EXIT_CODE, ConfigurationError, formatConfigurationError } from "../../adapters/config/configuration-error.js";
+import { loadEnvOverlay, type EnvFileSpec, type EnvOverlayOptions } from "../../adapters/config/env-file.js";
+import { parseMcpEnv } from "../../adapters/config/mcp-config.js";
+import { RoutineWebhookGateway } from "../../adapters/webhook/routine-webhook-gateway.js";
 
 export type StopSignal = "SIGINT" | "SIGTERM";
 
@@ -22,6 +27,8 @@ export interface SignalSource {
 
 export interface UpOptions {
   directory?: string;
+  envFile?: string;
+  envFiles?: readonly EnvFileSpec[];
   packagedEntryPath?: string;
   env?: NodeJS.ProcessEnv;
   initialBackoffMs?: number;
@@ -31,6 +38,11 @@ export interface UpOptions {
   maxRestarts?: number;
   now?: () => number;
   print?: (line: string) => void;
+  validateConfig?: (
+    directory: string,
+    env: NodeJS.ProcessEnv,
+    envOptions?: Pick<EnvOverlayOptions, "envFile" | "envFiles">,
+  ) => Promise<void>;
   build?: (directory: string, env: NodeJS.ProcessEnv) => Promise<void>;
   spawnBridge?: (entryPath: string, directory: string, env: NodeJS.ProcessEnv) => SupervisedChild;
   wait?: (ms: number, signal: AbortSignal) => Promise<void>;
@@ -59,8 +71,13 @@ function defaultBuild(directory: string, env: NodeJS.ProcessEnv): Promise<void> 
   });
 }
 
-function defaultSpawnBridge(entryPath: string, directory: string, env: NodeJS.ProcessEnv): SupervisedChild {
-  return spawn(process.execPath, ["--env-file-if-exists=.env", entryPath], {
+function defaultSpawnBridge(
+  entryPath: string,
+  directory: string,
+  env: NodeJS.ProcessEnv,
+  envFileArgs: readonly string[] = [],
+): SupervisedChild {
+  return spawn(process.execPath, [entryPath, ...envFileArgs], {
     cwd: directory,
     env,
     stdio: "inherit",
@@ -110,6 +127,25 @@ async function resolveBridgeEntry(
   return packagedEntry;
 }
 
+export async function validateEffectiveBridgeConfig(directory: string, effectiveEnv: NodeJS.ProcessEnv): Promise<void> {
+  const { config } = await loadBridgeConfig(effectiveEnv, directory);
+  parseMcpEnv(effectiveEnv);
+  new RoutineWebhookGateway(config.bots, effectiveEnv, { now: Date.now });
+}
+
+export async function validateBridgeConfig(
+  directory: string,
+  env: NodeJS.ProcessEnv,
+  options: Pick<EnvOverlayOptions, "envFile" | "envFiles"> = {},
+): Promise<void> {
+  const { env: effectiveEnv } = loadEnvOverlay(env, {
+    directory,
+    envFile: options.envFile,
+    envFiles: options.envFiles,
+  });
+  await validateEffectiveBridgeConfig(directory, effectiveEnv);
+}
+
 interface SupervisionOptions extends UpOptions {
   name: string;
   spawnTask: () => SupervisedChild;
@@ -119,6 +155,7 @@ interface SupervisionOptions extends UpOptions {
   healthIntervalMs?: number;
   restartOnCleanExit?: boolean;
   restartSignal?: StopSignal;
+  nonRetryableExitCodes?: ReadonlySet<number>;
 }
 
 export async function supervise(options: SupervisionOptions): Promise<number> {
@@ -222,6 +259,11 @@ export async function supervise(options: SupervisionOptions): Promise<number> {
 
       if (stopping || (!options.restartOnCleanExit && !healthRestart && code === 0 && signal === null)) return 0;
 
+      if (signal === null && code !== null && options.nonRetryableExitCodes?.has(code)) {
+        print(`${name} exited with a configuration error (code ${code}); not restarting. Finish setup and check .env or bots.config.json.`);
+        return code;
+      }
+
       if (now() - startedAt >= stableResetMs) attempt = 0;
       restarts += 1;
       if (maxRestarts !== undefined && restarts > maxRestarts) {
@@ -255,16 +297,42 @@ export async function supervise(options: SupervisionOptions): Promise<number> {
 export async function runUp(options: UpOptions & Pick<SupervisionOptions, "stop" | "health" | "healthIntervalMs" | "restartOnCleanExit"> = {}): Promise<number> {
   const root = resolve(options.directory ?? ".");
   const packagedEntry = options.packagedEntryPath ?? fileURLToPath(new URL("../run.js", import.meta.url));
-  const env = options.env ?? process.env;
+  const baseEnv = options.env ?? process.env;
+  const envOptions = { envFile: options.envFile, envFiles: options.envFiles };
   const print = options.print ?? ((line: string) => console.error(line));
   const build = options.build ?? defaultBuild;
-  const spawnBridge = options.spawnBridge ?? defaultSpawnBridge;
+
+  let env: NodeJS.ProcessEnv;
+  let loadedFiles: string[];
+  let explicit: boolean;
+  try {
+    ({ env, loadedFiles, explicit } = loadEnvOverlay(baseEnv, {
+      directory: root,
+      ...envOptions,
+    }));
+    if (options.validateConfig) {
+      await options.validateConfig(root, env, envOptions);
+    } else {
+      await validateEffectiveBridgeConfig(root, env);
+    }
+  } catch (error) {
+    if (error instanceof ConfigurationError) {
+      print(formatConfigurationError(error));
+      return CONFIG_EXIT_CODE;
+    }
+    throw error;
+  }
+
+  const childEnvFileArgs = explicit ? loadedFiles.flatMap((filePath) => ["--env-file", filePath]) : [];
+  const spawnBridge = options.spawnBridge ?? ((entryPath: string, directory: string, bridgeEnv: NodeJS.ProcessEnv) =>
+    defaultSpawnBridge(entryPath, directory, bridgeEnv, childEnvFileArgs));
 
   let entryPath: string;
   return supervise({
     ...options,
     name: "Bridge",
-    prepare: async () => { entryPath = await resolveBridgeEntry(root, packagedEntry, env, build, print); },
+    nonRetryableExitCodes: new Set([CONFIG_EXIT_CODE]),
+    prepare: async () => { entryPath = await resolveBridgeEntry(root, packagedEntry, baseEnv, build, print); },
     spawnTask: () => spawnBridge(entryPath, root, env),
   });
 }

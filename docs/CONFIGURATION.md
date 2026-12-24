@@ -14,6 +14,20 @@ Set `DISCORD_BOT_TOKEN`, `ROUTINE_WEBHOOK_URL`, `ROUTINE_WEBHOOK_SECRET`, and `M
 
 The single bot is named `primary`. It sends the routine secret as a Bearer credential and uses the `message`, `history`, and `conversation` payload fields, with `recap` when prior exchanges exist. Set `RECAP_LIMIT=0` to disable recap in environment-only mode. `GROK_WEBHOOK_URL` and `GROK_WEBHOOK_TOKEN` are fallback aliases for the canonical webhook variables.
 
+### Environment file precedence
+
+When an env file exists (`.env` in the working directory, or a path passed via `--env-file PATH` / Node's `--env-file=...`), values defined in that file take precedence over inherited process environment variables across all bridge commands and scripts (`start`, `run`, `init`, `up`, `up --tunnel`, `mcp-stdio`, `doctor`, `invite-url`, and `register-commands`), including child processes spawned by `up`.
+
+Precedence order from highest to lowest:
+
+1. Explicit CLI flags and arguments (such as `--public-url`, `--guild-id`, `--channel-id`, `--all-channels`, `--env-file`, or a positional application ID).
+2. Values defined in the active env file, parsed with Node's `util.parseEnv` (supporting quotes, comments, multiline values, and `export` prefixes). An explicit `--env-file PATH` overrides `./.env` and fails fast if the file does not exist.
+3. Inherited process environment variables for any key not defined in the env file.
+
+This prevents shell exports or injected vault variables from another bridge instance from silently overriding a local `.env`. Running `grokbot-discord-bridge doctor` emits `[WARN]` diagnostics (naming variables only, never values) when a bridge variable in the inherited environment differs from the active env file or is set only in the inherited environment while an env file is loaded.
+
+Docker Compose applies its own `environment:` overrides inside containers, and the standalone `scripts/tunnel-ngrok.sh` shell helper retains shell-first precedence.
+
 ### JSON configuration
 
 For custom webhook authentication, per-guild policies, multiple routines, or the supplied Docker Compose setup, copy the JSON example and fill in the values:
@@ -26,7 +40,7 @@ An existing `bots.config.json` or file selected by `BOTS_CONFIG_PATH` takes prec
 
 | Environment variable | Purpose |
 | --- | --- |
-| `DISCORD_APPLICATION_ID` | Used by the invite and registration CLIs when an ID argument is omitted. |
+| `DISCORD_APPLICATION_ID` | Optional for `init` and `invite-url` (derived from `DISCORD_BOT_TOKEN` via `GET https://discord.com/api/v10/applications/@me` when omitted) and used by `register-commands` when an ID argument is omitted. |
 | `DISCORD_BOT_TOKEN` | Bot token used for the Gateway, REST, and command registration. |
 | `BOTS_CONFIG_PATH` | Defaults to `bots.config.json`. Compose sets `/app/bots.config.json`. |
 | `SQLITE_PATH` | Defaults to `./data/bridge.sqlite`. Compose sets `/data/bridge.sqlite`. `:memory:` is disposable. |

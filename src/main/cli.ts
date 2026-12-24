@@ -6,7 +6,7 @@ import { ConfigurationError } from "../adapters/config/configuration-error.js";
 import {
   extractEnvFileArgs, extractExecArgvEnvFiles, loadEnvOverlay, resolveEnvFileSpecs,
 } from "../adapters/config/env-file.js";
-import { createInviteUrl } from "../adapters/discord/invite-url.js";
+import { resolveInviteUrl } from "../adapters/discord/invite-url.js";
 import { runDoctor } from "./cli/doctor.js";
 import { runInit } from "./cli/init.js";
 import { runTunnelUp } from "./cli/tunnel-up.js";
@@ -14,7 +14,7 @@ import { runUp } from "./cli/up.js";
 
 const usage = "Usage: grokbot-discord-bridge [--env-file PATH] <start | mcp-stdio | up [--tunnel ngrok|tailscale] | invite-url [appId] | init | doctor [--public-url URL]>";
 
-const initUsage = "Usage: grokbot-discord-bridge init [--env-file PATH] [--non-interactive] [--all-channels | --channel-id ID] [--guild-id ID] [--public-url URL] [--update] [--json]";
+const initUsage = "Usage: grokbot-discord-bridge init [--env-file PATH] [--non-interactive] [--all-channels | --channel-id ID] [--guild-id ID] [--public-url URL] [--update] [--json] [--help]";
 
 async function init(args: string[], cliEnvFiles: readonly string[]) {
   if (cliEnvFiles.length > 1) throw new ConfigurationError("Specify at most one --env-file with init.");
@@ -26,10 +26,15 @@ async function init(args: string[], cliEnvFiles: readonly string[]) {
         "non-interactive": { type: "boolean" }, "all-channels": { type: "boolean" },
         "guild-id": { type: "string" }, "channel-id": { type: "string" }, "public-url": { type: "string" },
         update: { type: "boolean" }, json: { type: "boolean" },
+        help: { type: "boolean", short: "h" },
       },
     }));
   } catch {
     throw new ConfigurationError(initUsage);
+  }
+  if (values.help) {
+    console.log(initUsage);
+    return;
   }
   if (values["all-channels"] && values["channel-id"] !== undefined) throw new ConfigurationError(initUsage);
   const execEnvFiles = extractExecArgvEnvFiles(process.execArgv);
@@ -119,11 +124,7 @@ async function main(argv: string[]) {
     case "invite-url": {
       if (args.length > 1) throw new ConfigurationError(usage);
       const { env } = loadEnvOverlay(process.env, envOptions);
-      try {
-        console.log(createInviteUrl(args[0] ?? env.DISCORD_APPLICATION_ID));
-      } catch {
-        throw new ConfigurationError("Provide a valid Discord application ID as an argument or DISCORD_APPLICATION_ID.");
-      }
+      console.log(await resolveInviteUrl(args[0], env, fetch));
       return;
     }
     case "doctor":

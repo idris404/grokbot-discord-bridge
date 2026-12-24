@@ -1,6 +1,6 @@
 import { ConfigurationError } from "../adapters/config/configuration-error.js";
 import { extractEnvFileArgs, loadEnvOverlay, resolveEnvFileSpecs } from "../adapters/config/env-file.js";
-import { createInviteUrl } from "../adapters/discord/invite-url.js";
+import { resolveInviteUrl } from "../adapters/discord/invite-url.js";
 
 try {
   const { envFiles, rest: args } = extractEnvFileArgs(process.argv.slice(2));
@@ -9,7 +9,7 @@ try {
   }
   const { specs, explicit } = resolveEnvFileSpecs({ cliEnvFiles: envFiles, execArgv: process.execArgv });
   const { env } = loadEnvOverlay(process.env, explicit ? { envFiles: specs } : {});
-  console.log(createInviteUrl(args[0] ?? env.DISCORD_APPLICATION_ID));
+  console.log(await resolveInviteUrl(args[0], env, fetch));
 } catch (error) {
   console.error(error instanceof ConfigurationError
     ? error.message

@@ -93,8 +93,6 @@ The same prompt is available on its own in [GROKBOT-INSTALL.md](GROKBOT-INSTALL.
 
 Use stdio on the same machine. For a remote connector, use ngrok or Tailscale Funnel, or host the bridge on Railway or Fly.io for 24/7 availability.
 
-**Deploy on Railway (paid)** · Button placeholder until public launch. [Railway template specification](docs/DEPLOY.md#deploy-on-railway-template-and-button-paid-usage-based-option).
-
 | Guide | Covers |
 | --- | --- |
 | [Manual setup](docs/MANUAL-SETUP.md) | Discord installation, bridge startup, MCP, and DM pairing |

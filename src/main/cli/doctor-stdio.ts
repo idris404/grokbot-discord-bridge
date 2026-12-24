@@ -8,11 +8,13 @@ export async function probeStdio(
   directory: string,
   cli = [fileURLToPath(new URL("../cli.js", import.meta.url))],
   timeoutMs = 8_000,
+  envFiles: readonly string[] = [],
 ) {
   const client = new Client({ name: "grokbot-discord-bridge-doctor", version: "0.1.0" });
+  const envArgs = envFiles.flatMap((filePath) => ["--env-file", filePath]);
   const transport = new StdioClientTransport({
     command: process.execPath,
-    args: [...cli, "mcp-stdio"],
+    args: [...cli, "mcp-stdio", ...envArgs],
     cwd: directory,
     stderr: "ignore",
     env: {

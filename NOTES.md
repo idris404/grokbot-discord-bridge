@@ -57,7 +57,7 @@ v22.24.0
 > vitest run
 
 
- RUN  v4.1.12 /Users/idris/grokbot-discord-bridge
+ RUN  v4.1.12 /path/to/grokbot-discord-bridge
 
 
  Test Files  14 passed (14)
@@ -72,4 +72,4 @@ v22.24.0
 $ git diff --check chore/docker-cloudflared...HEAD
 ```
 
-Local Compose v5.3.0 accepted both profiles with placeholder configuration. Docker Desktop, OrbStack, and the default Docker context had no reachable daemon on the Mac. PR #7's hosted `verify` and `container` jobs passed on `72e51b0`. The container job validated Compose, built the runtime image, and opened SQLite on a mounted volume as the non-root runtime user. [PR #7 GitHub Actions run](https://github.com/idris404/grokbot-discord-bridge/actions/runs/51354638692)
+Local Compose v5.3.0 accepted both profiles with placeholder configuration. Docker Desktop, OrbStack, and the default Docker context had no reachable daemon on the local machine. PR #7's hosted `verify` and `container` jobs passed on `72e51b0`. The container job validated Compose, built the runtime image, and opened SQLite on a mounted volume as the non-root runtime user. [PR #7 GitHub Actions run](https://github.com/idris404/grokbot-discord-bridge/actions/runs/51354638692)

@@ -24,17 +24,22 @@ The packaged CLI exposes the same commands as `grokbot-discord-bridge init`,
 driver and can reopen existing bridge databases.
 
 Create a Discord application and copy the Bot token from its **Bot** page
-before running `init`. The wizard hides typed input and checks the token and
-Message Content Intent. It prints an invite link and lets you pick a server and
-text or announcement channel. It creates `.env` with mode 600 and stops if that
-file already exists. Leave the generated MCP token in `.env`. Complete
-the routine webhook settings before starting. If a bots JSON config
-already exists, it still takes precedence over the wizard's allowlist and
-webhook settings.
+before running `init`. Run `node dist/main/cli.js init --help` (or `-h`) to
+view the supported flags. The wizard hides typed input, checks the token and
+Message Content Intent, and derives the Application ID automatically via
+Discord (`GET https://discord.com/api/v10/applications/@me`). It prints an
+invite link and lets you pick a server and text or announcement channel. If
+`.env` does not exist yet, it creates one with mode 600; if a regular `.env`
+file already exists, `init` loads it automatically and updates it in place
+while preserving unrelated keys such as `MCP_PORT`. Leave the generated MCP
+token in `.env`. Complete the routine webhook settings before starting. If a
+bots JSON config already exists, it still takes precedence over the wizard's
+allowlist and webhook settings.
 
 ### Non-interactive setup
 
-Supply `DISCORD_BOT_TOKEN` through the process environment and run:
+Put `DISCORD_BOT_TOKEN` in `.env` or supply it through the process environment,
+then run:
 
 ```sh
 node dist/main/cli.js init --non-interactive --all-channels --json
@@ -44,8 +49,8 @@ Use `--all-channels` only when you want every channel in the selected guild.
 For one channel, pass `--guild-id ID --channel-id ID` or set
 `DISCORD_GUILD_ID` and `DISCORD_CHANNEL_ID`. With a single eligible guild or
 channel, the CLI can select it automatically. Set the optional webhook URL,
-webhook secret, or existing MCP token in the environment. `PUBLIC_BASE_URL`
-or `--public-url URL` sets the optional remote HTTP origin.
+webhook secret, or existing MCP token in `.env` or the environment.
+`PUBLIC_BASE_URL` or `--public-url URL` sets the optional remote HTTP origin.
 
 If the bot has yet to join the chosen server, `--json` returns
 `status: "invite_required"` and the invite URL without writing a file. Open
@@ -53,16 +58,24 @@ the invite and rerun. On success, the JSON result shows IDs, the connector
 URL, and masked credential fields. Skip the URL for stdio. The proxy loads its
 credential locally.
 
-Use `--update` to replace the bridge setup values in an existing regular
-`.env` file. It keeps unrelated values and the existing MCP token unless
-you supply a replacement. It rewrites dotenv formatting and uses one guild
-and channel selection in place of any previous plural lists.
+When a regular `.env` file already exists, `init` loads and updates it in place
+without needing `--update` (`--update` remains accepted for backward
+compatibility). It keeps unrelated values such as `MCP_PORT` and any existing
+valid `MCP_BEARER_TOKEN` unless you supply a replacement, rewrites dotenv
+formatting with mode 600, and uses one guild and channel selection in place of
+any previous plural lists. Placeholder values copied from `.env.example` (such
+as `replace-with-discord-bot-token`, `replace-with-a-long-random-mcp-token`,
+`replace-with-webhook-token`, or `https://example.invalid/routine`) are
+rejected before contacting Discord so you can replace or remove them first.
+If deriving the Application ID from Discord fails, `init` falls back to an
+existing `DISCORD_APPLICATION_ID`, prompts in interactive mode, or exits with a
+clear error in non-interactive mode.
 
 ## 1. Create and install a Discord app manually
 
 1. Create an application in the [Discord Developer Portal](https://discord.com/developers/applications). Make sure the app has a bot user and **Guild Install** is enabled. Copy the **Application ID** and enter the **Bot token** privately in the hidden wizard prompt or the bridge host's mode-600 `.env`. Reset a deployed bot's token only if you intend to rotate it. Use a test server and an account that can install the app there. [Discord application setup](https://docs.discord.com/developers/quick-start/getting-started)
 2. Enable and save **Message Content Intent** under **Privileged Gateway Intents** on the Bot page. The bridge requests the Guilds, Guild Messages, Direct Messages, and Message Content Gateway intents. [Discord Gateway intent settings](https://docs.discord.com/developers/events/gateway#privileged-intents)
-3. With Node 24 or later, install dependencies and generate the server invite. Replace the sample application ID with yours.
+3. With Node 24 or later, install dependencies and generate the server invite. Replace the sample application ID with yours, or omit it when `DISCORD_APPLICATION_ID` or `DISCORD_BOT_TOKEN` is already set in `.env` (in which case `invite-url` derives the ID via Discord).
 
    ```sh
    node --version
@@ -83,7 +96,7 @@ Follow the [webhook configuration reference](CONFIGURATION.md#3-configure-the-gr
 
 ## 4. Start the bridge and connect MCP
 
-Start from the repository root. `npm start` reads `.env` when present. Exported environment variables take precedence. Use `npm run up` (or `grokbot-discord-bridge up`) for supervised local execution that builds `dist/` automatically when missing, restarts the bridge on unexpected exits with exponential backoff (1s–30s, resetting after 60s of stable uptime), and forwards `SIGINT` and `SIGTERM` cleanly.
+Start from the repository root. `npm start` reads `.env` when present, and values defined in `.env` (or an explicit `--env-file PATH`) take precedence over inherited environment variables while unset variables keep their inherited values (see [Environment file precedence](CONFIGURATION.md#environment-file-precedence)). Use `npm run up` (or `grokbot-discord-bridge up`) for supervised local execution that builds `dist/` automatically when missing, restarts the bridge on unexpected exits with exponential backoff (1s–30s, resetting after 60s of stable uptime), and forwards `SIGINT` and `SIGTERM` cleanly.
 
 ```sh
 npm run build

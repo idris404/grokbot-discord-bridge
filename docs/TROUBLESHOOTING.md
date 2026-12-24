@@ -14,7 +14,10 @@ without authorization, and verify an authenticated MCP `initialize` handshake
 over public HTTPS. The webhook probe sends no credentials and never triggers
 a routine with POST. Any HTTP response produces a warning because it confirms
 reachability only. The probe fails when it receives no HTTP response.
-Missing thread permissions are warnings in inline-only mode.
+Missing thread permissions are warnings in inline-only mode. When `.env` (or
+`--env-file PATH`) is present, `doctor` also warns (naming variables only, never
+values) if inherited bridge environment variables are overridden by the env file
+or come only from the inherited environment.
 
 ## Startup configuration errors
 

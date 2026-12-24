@@ -3,6 +3,7 @@ import { mkdir, rmdir } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { CONFIG_EXIT_CODE, ConfigurationError, formatConfigurationError } from "../../adapters/config/configuration-error.js";
+import { loadEnvOverlay } from "../../adapters/config/env-file.js";
 import { parseMcpListenEnv } from "../../adapters/config/mcp-config.js";
 import { publicBaseUrl } from "./settings.js";
 import { runUp, supervise, validateBridgeConfig, type SupervisedChild, type UpOptions } from "./up.js";
@@ -82,8 +83,13 @@ function quietSpawn(command: string, args: string[], cwd: string, env: NodeJS.Pr
 }
 
 export async function runTunnelUp(provider: TunnelProvider, options: TunnelOptions = {}): Promise<number> {
-  const env = options.env ?? process.env;
   const directory = resolve(options.directory ?? ".");
+  const { env, loadedFiles, explicit } = loadEnvOverlay(options.env ?? process.env, {
+    directory,
+    envFile: options.envFile,
+    envFiles: options.envFiles,
+  });
+  const childEnvFileArgs = explicit ? loadedFiles.flatMap((filePath) => ["--env-file", filePath]) : [];
   const { args, target, publicUrl, tunnelEnv } = tunnelSettings(provider, env);
   const lockPath = options.lockPath ?? join(homedir(), ".grokbot-discord-bridge-tunnel.lock");
   const fetcher = options.fetcher ?? fetch;
@@ -136,7 +142,7 @@ export async function runTunnelUp(provider: TunnelProvider, options: TunnelOptio
         validateConfig: async () => {},
         restartOnCleanExit: true,
         spawnBridge: options.spawnBridge ?? ((entryPath, cwd, bridgeEnv) =>
-          quietSpawn(process.execPath, ["--env-file-if-exists=.env", entryPath], cwd, bridgeEnv)),
+          quietSpawn(process.execPath, [entryPath, ...childEnvFileArgs], cwd, bridgeEnv)),
         health: (signal) => probeHealth(fetcher, `${target}/healthz`, signal),
       })),
       run(() => supervise({

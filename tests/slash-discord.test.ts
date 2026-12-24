@@ -1,6 +1,6 @@
 import { MessageFlags, PermissionFlagsBits, type ChatInputCommandInteraction } from "discord.js";
 import { describe, expect, it, vi } from "vitest";
-import { createInviteUrl } from "../src/adapters/discord/invite-url.js";
+import { createInviteUrl, resolveInviteUrl } from "../src/adapters/discord/invite-url.js";
 import { buildSlashCommands } from "../src/adapters/discord/slash-commands.js";
 import { handleSlashInteraction, type SlashCommandHandlers } from "../src/adapters/discord/slash-handler.js";
 
@@ -68,5 +68,44 @@ describe("Discord invite URL", () => {
 
   it.each([undefined, "fake", "https://example.invalid"])("rejects an invalid application ID (%s)", (id) => {
     expect(() => createInviteUrl(id)).toThrow("application ID");
+  });
+
+  it("uses an explicit argument or DISCORD_APPLICATION_ID without calling Discord", async () => {
+    const id = "100000000000000001";
+    const fetcher = vi.fn<typeof fetch>();
+    expect(await resolveInviteUrl(id, {}, fetcher)).toContain(`client_id=${id}`);
+    expect(await resolveInviteUrl(undefined, { DISCORD_APPLICATION_ID: id }, fetcher)).toContain(`client_id=${id}`);
+    expect(fetcher).not.toHaveBeenCalled();
+  });
+
+  it("derives the application ID from GET /api/v10/applications/@me using DISCORD_BOT_TOKEN when omitted", async () => {
+    const id = "100000000000000001";
+    const token = "fake-token";
+    const fetcher = vi.fn<typeof fetch>(async (input, init) => {
+      expect(String(input)).toBe("https://discord.com/api/v10/applications/@me");
+      expect(init?.method).toBe("GET");
+      expect(new Headers(init?.headers).get("authorization")).toBe(`Bot ${token}`);
+      expect(init?.redirect).toBe("error");
+      return Response.json({ id });
+    });
+    const url = await resolveInviteUrl(undefined, { DISCORD_BOT_TOKEN: token }, fetcher);
+    expect(url).toContain(`client_id=${id}`);
+    expect(fetcher).toHaveBeenCalledTimes(1);
+  });
+
+  it("falls back with a clear error when deriving the application ID fails without leaking the token", async () => {
+    const token = "fake-token";
+    const fetcher = vi.fn<typeof fetch>(async () => new Response(`denied ${token}`, { status: 401 }));
+    const error = await resolveInviteUrl(undefined, { DISCORD_BOT_TOKEN: token }, fetcher).catch((caught: unknown) => caught);
+    expect(error).toBeInstanceOf(Error);
+    expect((error as Error).message).toContain("Could not derive the Discord application ID");
+    expect((error as Error).message).not.toContain(token);
+  });
+
+  it("rejects the .env.example placeholder token without calling Discord", async () => {
+    const fetcher = vi.fn<typeof fetch>();
+    await expect(resolveInviteUrl(undefined, { DISCORD_BOT_TOKEN: "replace-with-discord-bot-token" }, fetcher))
+      .rejects.toThrow(/DISCORD_BOT_TOKEN.*placeholder/i);
+    expect(fetcher).not.toHaveBeenCalled();
   });
 });

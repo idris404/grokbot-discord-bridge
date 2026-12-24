@@ -14,7 +14,7 @@ The single bot is named `primary`. It sends the routine secret as a Bearer crede
 
 ### Environment file precedence
 
-When an env file exists (`.env` in the working directory, or a path passed via `--env-file PATH` / Node's `--env-file=...`), values defined in that file take precedence over inherited process environment variables across all bridge commands and scripts (`start`, `run`, `init --update`, `up`, `up --tunnel`, `mcp-stdio`, `doctor`, `invite-url`, and `register-commands`), including child processes spawned by `up`.
+When an env file exists (`.env` in the working directory, or a path passed via `--env-file PATH` / Node's `--env-file=...`), values defined in that file take precedence over inherited process environment variables across all bridge commands and scripts (`start`, `run`, `init`, `up`, `up --tunnel`, `mcp-stdio`, `doctor`, `invite-url`, and `register-commands`), including child processes spawned by `up`.
 
 Precedence order from highest to lowest:
 

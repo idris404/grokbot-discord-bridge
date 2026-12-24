@@ -81,6 +81,8 @@ server install authorization, approval cards, and the first DM to me.
 2. Approve routine creation, then copy its webhook URL and key into the bridge's private configuration.
 3. Approve the MCP connector, DM the Discord bot, and confirm the pairing code so Grok Bot can approve it.
 
+The same prompt is available on its own in [GROKBOT-INSTALL.md](GROKBOT-INSTALL.md).
+
 ## What it does
 
 - Routes Discord mentions, DMs, and slash commands to configured Grok Bot routines, with per-server, channel, role, and DM allowlists.

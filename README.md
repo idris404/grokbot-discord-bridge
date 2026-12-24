@@ -95,6 +95,7 @@ Use stdio on the same machine. For a remote connector, use ngrok or Tailscale Fu
 
 | Guide | Covers |
 | --- | --- |
+| [Grok Bot install](GROKBOT-INSTALL.md) | One-prompt Grok Bot setup, vault links, and verification status |
 | [Manual setup](docs/MANUAL-SETUP.md) | Discord installation, bridge startup, MCP, and DM pairing |
 | [Tunnels](docs/TUNNELS.md) | Stable public HTTPS with ngrok, Tailscale, or Cloudflare |
 | [Deployment](docs/DEPLOY.md) | Container images, Railway, and Fly.io |

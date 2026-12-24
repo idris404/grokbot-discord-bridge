@@ -1,8 +1,8 @@
 import { randomBytes } from "node:crypto";
-import { parseEnv } from "node:util";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { discordIdSchema, routineWebhookUrlSchema } from "../../adapters/config/bridge-config.js";
 import { ConfigurationError } from "../../adapters/config/configuration-error.js";
+import { overlayEnvValues, parseEnvContent } from "../../adapters/config/env-file.js";
 import { parseMcpEnv } from "../../adapters/config/mcp-config.js";
 import { createInviteUrl } from "../../adapters/discord/invite-url.js";
 import { createDiscordSetupApi, isTextChannel, messageContentHint } from "../../adapters/discord/setup-api.js";
@@ -102,15 +102,16 @@ interface InitOptions {
   guildId?: string;
   channelId?: string;
   publicUrl?: string;
+  envFile?: string;
   env?: Readonly<Record<string, string | undefined>>;
 }
 
 export async function runInit(io: WizardIO, fetcher: typeof fetch, directory = ".", options: InitOptions = {}) {
-  const path = join(directory, ".env");
+  const path = options.envFile ? resolve(directory, options.envFile) : join(directory, ".env");
   if (!options.update) await assertEnvAbsent(path);
   const original = options.update ? await readEnvForUpdate(path) : undefined;
-  const previous = original === undefined ? {} : parseEnv(original);
-  const env = { ...previous, ...options.env };
+  const previous = original === undefined ? {} : parseEnvContent(original);
+  const env = overlayEnvValues(options.env, previous);
   const print = (line: string) => { if (!options.json) io.print(line); };
   const input = async (value: string | undefined, prompt: string, secret = false) =>
     (value ?? (options.nonInteractive ? "" : await io.ask(prompt, secret))).trim();

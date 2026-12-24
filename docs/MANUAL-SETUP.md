@@ -9,7 +9,11 @@ Run locally on an always-on machine with stdio on the same machine, or see the [
 
 ## Repository access
 
-This repository is private, so `git clone` fails without authenticated GitHub credentials. To grant access, the repository owner either invites the tester as a GitHub collaborator (so they can clone with their own authenticated SSH or HTTPS credentials) or provides a source archive (for example a tarball or zip) to unpack on the bridge host.
+Clone the repository from GitHub:
+
+```sh
+git clone https://github.com/idris404/grokbot-discord-bridge.git
+```
 
 ## Setup wizard and diagnostics
 

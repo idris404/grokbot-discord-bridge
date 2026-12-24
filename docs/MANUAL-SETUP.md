@@ -83,7 +83,7 @@ Follow the [webhook configuration reference](CONFIGURATION.md#3-configure-the-gr
 
 ## 4. Start the bridge and connect MCP
 
-Start from the repository root. `npm start` reads `.env` when present. Exported environment variables take precedence. Use `npm run up` (or `grokbot-discord-bridge up`) for supervised local execution that builds `dist/` automatically when missing, restarts the bridge on unexpected exits with exponential backoff (1s–30s, resetting after 60s of stable uptime), and forwards `SIGINT` and `SIGTERM` cleanly.
+Start from the repository root. `npm start` reads `.env` when present, and values defined in `.env` (or an explicit `--env-file PATH`) take precedence over inherited environment variables while unset variables keep their inherited values (see [Environment file precedence](CONFIGURATION.md#environment-file-precedence)). Use `npm run up` (or `grokbot-discord-bridge up`) for supervised local execution that builds `dist/` automatically when missing, restarts the bridge on unexpected exits with exponential backoff (1s–30s, resetting after 60s of stable uptime), and forwards `SIGINT` and `SIGTERM` cleanly.
 
 ```sh
 npm run build

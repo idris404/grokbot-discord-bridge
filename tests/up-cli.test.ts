@@ -273,6 +273,67 @@ describe("supervised up command", () => {
     const events = (await readFile(marker, "utf8")).trim().split("\n");
     expect(events).toEqual(["start-1", "start-2", "clean-sigterm"]);
   });
+
+  it("overlays .env over conflicting inherited BOTS_CONFIG_PATH and MCP_PORT for spawned bridge children", async () => {
+    const entry = join(directory, "dist", "main", "run.js");
+    const outputFile = join(directory, "child-env.json");
+    await mkdir(join(directory, "dist", "main"), { recursive: true });
+    await writeFile(join(directory, ".env"), [
+      "BOTS_CONFIG_PATH=local.bots.json",
+      "MCP_PORT=4041",
+      "",
+    ].join("\n"));
+    await writeFile(entry, [
+      'import { writeFileSync } from "node:fs";',
+      `writeFileSync(${JSON.stringify(outputFile)}, JSON.stringify({`,
+      "  BOTS_CONFIG_PATH: process.env.BOTS_CONFIG_PATH,",
+      "  MCP_PORT: process.env.MCP_PORT,",
+      "  KEEP_INHERITED: process.env.KEEP_INHERITED,",
+      "  argv: process.argv.slice(2),",
+      "}));",
+    ].join("\n"));
+
+    const code = await runUp({
+      directory,
+      env: {
+        PATH: process.env.PATH,
+        BOTS_CONFIG_PATH: "/other-bridge/missing.json",
+        MCP_PORT: "3030",
+        KEEP_INHERITED: "yes",
+      },
+      print: () => {},
+    });
+
+    expect(code).toBe(0);
+    expect(JSON.parse(await readFile(outputFile, "utf8"))).toEqual({
+      BOTS_CONFIG_PATH: "local.bots.json",
+      MCP_PORT: "4041",
+      KEEP_INHERITED: "yes",
+      argv: [],
+    });
+
+    const customEnvPath = join(directory, "custom.env");
+    await writeFile(customEnvPath, "BOTS_CONFIG_PATH=explicit.bots.json\nMCP_PORT=5051\n");
+    const explicitCode = await runUp({
+      directory,
+      envFile: customEnvPath,
+      env: {
+        PATH: process.env.PATH,
+        BOTS_CONFIG_PATH: "/other-bridge/missing.json",
+        MCP_PORT: "3030",
+        KEEP_INHERITED: "yes",
+      },
+      print: () => {},
+    });
+
+    expect(explicitCode).toBe(0);
+    expect(JSON.parse(await readFile(outputFile, "utf8"))).toEqual({
+      BOTS_CONFIG_PATH: "explicit.bots.json",
+      MCP_PORT: "5051",
+      KEEP_INHERITED: "yes",
+      argv: ["--env-file", customEnvPath],
+    });
+  });
 });
 
 describe("supervised tunnel mode", () => {
@@ -431,5 +492,70 @@ describe("supervised tunnel mode", () => {
     expect(starts).toBe(110);
     expect(options.print).toHaveBeenCalledTimes(101);
     expect(options.print).toHaveBeenLastCalledWith("Supervisor log limit reached. Health checks and restarts will continue.");
+  });
+
+  it("overlays .env over conflicting inherited tunnel and bridge settings", async () => {
+    const options = await setup();
+    await writeFile(join(directory, ".env"), [
+      "MCP_PORT=4049",
+      "BOTS_CONFIG_PATH=local.bots.json",
+      "NGROK_DOMAIN=dotenv.example.invalid",
+      "NGROK_AUTHTOKEN=synthetic-dotenv-ngrok-token",
+      "PUBLIC_BASE_URL=https://dotenv.example.invalid",
+      "",
+    ].join("\n"));
+
+    let bridgeEnvSeen: NodeJS.ProcessEnv | undefined;
+    const urls: string[] = [];
+    let tunnelSpawned = false;
+    const maybeStop = () => {
+      if (bridgeEnvSeen && tunnelSpawned && urls.includes("http://127.0.0.1:4049/healthz") && urls.includes("https://dotenv.example.invalid/healthz")) {
+        options.signals.send("SIGTERM");
+      }
+    };
+    const spawnBridge = vi.fn((_entryPath: string, _dir: string, bridgeEnv: NodeJS.ProcessEnv) => {
+      bridgeEnvSeen = bridgeEnv;
+      queueMicrotask(maybeStop);
+      return new FakeChild();
+    });
+    const spawnTunnel = vi.fn(() => {
+      tunnelSpawned = true;
+      queueMicrotask(maybeStop);
+      return new FakeChild();
+    });
+
+    const code = await runTunnelUp("ngrok", {
+      ...options,
+      env: {
+        ...options.env,
+        MCP_PORT: "3030",
+        BOTS_CONFIG_PATH: "/other/missing.json",
+        NGROK_DOMAIN: "inherited.example.invalid",
+        NGROK_AUTHTOKEN: "synthetic-inherited-ngrok-token",
+        PUBLIC_BASE_URL: "https://inherited.example.invalid",
+      },
+      spawnBridge,
+      spawnTunnel,
+      fetcher: async (input) => {
+        urls.push(String(input));
+        queueMicrotask(maybeStop);
+        return Response.json({ ok: true });
+      },
+    });
+
+    expect(code).toBe(0);
+    expect(bridgeEnvSeen?.MCP_PORT).toBe("4049");
+    expect(bridgeEnvSeen?.BOTS_CONFIG_PATH).toBe("local.bots.json");
+    expect(urls).toContain("http://127.0.0.1:4049/healthz");
+    expect(urls).toContain("https://dotenv.example.invalid/healthz");
+    expect(urls.some((url) => url.includes("3030") || url.includes("inherited.example.invalid"))).toBe(false);
+    expect(spawnTunnel).toHaveBeenCalledExactlyOnceWith(
+      "ngrok",
+      ["http", "--url=https://dotenv.example.invalid", "http://127.0.0.1:4049"],
+      directory,
+      { NGROK_AUTHTOKEN: "synthetic-dotenv-ngrok-token" },
+    );
+    expect(options.print.mock.calls.flat().join(" ")).not.toContain("synthetic-dotenv-ngrok-token");
+    expect(options.print.mock.calls.flat().join(" ")).not.toContain("synthetic-inherited-ngrok-token");
   });
 });

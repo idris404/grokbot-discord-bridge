@@ -24,7 +24,7 @@ An existing `bots.config.json` or file selected by `BOTS_CONFIG_PATH` takes prec
 
 | Environment variable | Purpose |
 | --- | --- |
-| `DISCORD_APPLICATION_ID` | Used by the invite and registration CLIs when an ID argument is omitted. |
+| `DISCORD_APPLICATION_ID` | Optional for `init` and `invite-url` (derived from `DISCORD_BOT_TOKEN` via `GET https://discord.com/api/v10/applications/@me` when omitted) and used by `register-commands` when an ID argument is omitted. |
 | `DISCORD_BOT_TOKEN` | Bot token used for the Gateway, REST, and command registration. |
 | `BOTS_CONFIG_PATH` | Defaults to `bots.config.json`. Compose sets `/app/bots.config.json`. |
 | `SQLITE_PATH` | Defaults to `./data/bridge.sqlite`. Compose sets `/data/bridge.sqlite`. `:memory:` is disposable. |

@@ -3,7 +3,7 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ConfigurationError } from "../src/adapters/config/configuration-error.js";
 import {
   extractEnvFileArgs,
@@ -14,6 +14,7 @@ import {
   parseEnvContent,
   resolveEnvFileSpecs,
 } from "../src/adapters/config/env-file.js";
+import { resolveInviteUrl } from "../src/adapters/discord/invite-url.js";
 
 const tsx = createRequire(import.meta.url).resolve("tsx");
 const cliPath = resolve("src/main/cli.ts");
@@ -239,6 +240,58 @@ describe("CLI and script env precedence", () => {
     );
     expect(fromCliArg.status, fromCliArg.stderr).toBe(0);
     expect(fromCliArg.stdout).toContain(`client_id=${cliAppId}`);
+  });
+
+  it("derives invite-url application ID from the overlaid .env / --env-file token over inherited env", async () => {
+    const dotEnvToken = "fake-dotenv-bot-token";
+    const explicitToken = "fake-explicit-bot-token";
+    await writeFile(join(directory, ".env"), [
+      "DISCORD_APPLICATION_ID=",
+      `DISCORD_BOT_TOKEN=${dotEnvToken}`,
+      "",
+    ].join("\n"));
+    await writeFile(join(directory, "custom.env"), [
+      "DISCORD_APPLICATION_ID=",
+      `DISCORD_BOT_TOKEN=${explicitToken}`,
+      "",
+    ].join("\n"));
+
+    const inherited = {
+      DISCORD_APPLICATION_ID: inheritedAppId,
+      DISCORD_BOT_TOKEN: "fake-inherited-bot-token",
+    };
+    const seenTokens: string[] = [];
+    const fetcher = vi.fn<typeof fetch>(async (input, init) => {
+      expect(String(input)).toBe("https://discord.com/api/v10/applications/@me");
+      const auth = new Headers(init?.headers).get("authorization") ?? "";
+      seenTokens.push(auth);
+      const id = auth === `Bot ${explicitToken}` ? explicitFileAppId : fileAppId;
+      return Response.json({ id });
+    });
+
+    const dotEnvOverlay = loadEnvOverlay(inherited, { directory });
+    expect(await resolveInviteUrl(undefined, dotEnvOverlay.env, fetcher)).toContain(`client_id=${fileAppId}`);
+
+    const explicitOverlay = loadEnvOverlay(inherited, { directory, envFile: "custom.env" });
+    expect(await resolveInviteUrl(undefined, explicitOverlay.env, fetcher)).toContain(`client_id=${explicitFileAppId}`);
+    expect(seenTokens).toEqual([`Bot ${dotEnvToken}`, `Bot ${explicitToken}`]);
+
+    await writeFile(join(directory, ".env"), [
+      "DISCORD_APPLICATION_ID=",
+      "DISCORD_BOT_TOKEN=replace-with-discord-bot-token",
+      "",
+    ].join("\n"));
+
+    for (const commandArgs of [["--import", tsx, cliPath, "invite-url"], ["--import", tsx, inviteScriptPath]]) {
+      const result = spawnSync(process.execPath, commandArgs, {
+        cwd: directory,
+        env: { PATH: process.env.PATH, ...inherited },
+        encoding: "utf8",
+        timeout: 8_000,
+      });
+      expect(result.status).toBe(1);
+      expect(result.stderr).toMatch(/DISCORD_BOT_TOKEN.*placeholder/i);
+    }
   });
 
   it("overlays .env before validating credentials in register-commands and run entrypoints", async () => {

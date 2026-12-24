@@ -1,4 +1,4 @@
-import { ConfigurationError } from "../adapters/config/configuration-error.js";
+import { CONFIG_EXIT_CODE, ConfigurationError, formatConfigurationError } from "../adapters/config/configuration-error.js";
 import { startBridge } from "./index.js";
 
 try {
@@ -6,8 +6,11 @@ try {
   process.once("SIGINT", stop);
   process.once("SIGTERM", stop);
 } catch (error) {
-  console.error(error instanceof ConfigurationError
-    ? error.message
-    : "Bridge startup failed. Check the configuration and Discord credentials.");
-  process.exitCode = 1;
+  if (error instanceof ConfigurationError) {
+    console.error(formatConfigurationError(error));
+    process.exitCode = CONFIG_EXIT_CODE;
+  } else {
+    console.error("Bridge startup failed. Check the configuration and Discord credentials.");
+    process.exitCode = 1;
+  }
 }

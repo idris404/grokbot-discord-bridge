@@ -2,10 +2,10 @@ import { spawn } from "node:child_process";
 import { mkdir, rmdir } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
-import { ConfigurationError } from "../../adapters/config/configuration-error.js";
+import { CONFIG_EXIT_CODE, ConfigurationError, formatConfigurationError } from "../../adapters/config/configuration-error.js";
 import { parseMcpListenEnv } from "../../adapters/config/mcp-config.js";
 import { publicBaseUrl } from "./settings.js";
-import { runUp, supervise, type SupervisedChild, type UpOptions } from "./up.js";
+import { runUp, supervise, validateBridgeConfig, type SupervisedChild, type UpOptions } from "./up.js";
 
 export type TunnelProvider = "ngrok" | "tailscale";
 
@@ -89,6 +89,18 @@ export async function runTunnelUp(provider: TunnelProvider, options: TunnelOptio
   const fetcher = options.fetcher ?? fetch;
   const spawnTunnel = options.spawnTunnel ?? quietSpawn;
   const out = options.print ?? ((line: string) => console.error(line));
+  const validateConfig = options.validateConfig ?? validateBridgeConfig;
+
+  try {
+    await validateConfig(directory, env);
+  } catch (error) {
+    if (error instanceof ConfigurationError) {
+      out(formatConfigurationError(error));
+      return CONFIG_EXIT_CODE;
+    }
+    throw error;
+  }
+
   let remainingLines = 100;
   const print = (line: string) => {
     if (remainingLines === 0) return;
@@ -121,6 +133,7 @@ export async function runTunnelUp(provider: TunnelProvider, options: TunnelOptio
     const results = await Promise.allSettled([
       run(() => runUp({
         ...common,
+        validateConfig: async () => {},
         restartOnCleanExit: true,
         spawnBridge: options.spawnBridge ?? ((entryPath, cwd, bridgeEnv) =>
           quietSpawn(process.execPath, ["--env-file-if-exists=.env", entryPath], cwd, bridgeEnv)),

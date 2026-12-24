@@ -1,9 +1,15 @@
 import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
+import { readFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { clearTimeout, setTimeout } from "node:timers";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
+import { parseEnv } from "node:util";
+import { loadBridgeConfig } from "../../adapters/config/bridge-config.js";
+import { CONFIG_EXIT_CODE, ConfigurationError, formatConfigurationError } from "../../adapters/config/configuration-error.js";
+import { parseMcpEnv } from "../../adapters/config/mcp-config.js";
+import { RoutineWebhookGateway } from "../../adapters/webhook/routine-webhook-gateway.js";
 
 export type StopSignal = "SIGINT" | "SIGTERM";
 
@@ -31,6 +37,7 @@ export interface UpOptions {
   maxRestarts?: number;
   now?: () => number;
   print?: (line: string) => void;
+  validateConfig?: (directory: string, env: NodeJS.ProcessEnv) => Promise<void>;
   build?: (directory: string, env: NodeJS.ProcessEnv) => Promise<void>;
   spawnBridge?: (entryPath: string, directory: string, env: NodeJS.ProcessEnv) => SupervisedChild;
   wait?: (ms: number, signal: AbortSignal) => Promise<void>;
@@ -110,6 +117,30 @@ async function resolveBridgeEntry(
   return packagedEntry;
 }
 
+async function loadEffectiveEnv(directory: string, env: NodeJS.ProcessEnv): Promise<NodeJS.ProcessEnv> {
+  const envPath = join(directory, ".env");
+  let dotEnv: NodeJS.ProcessEnv = {};
+  try {
+    dotEnv = parseEnv(await readFile(envPath, "utf8"));
+  } catch (error) {
+    if (!(error instanceof Error && "code" in error && error.code === "ENOENT")) {
+      throw new ConfigurationError("Could not read .env. Check that the file is readable.");
+    }
+  }
+  const merged: NodeJS.ProcessEnv = { ...dotEnv };
+  for (const [key, value] of Object.entries(env)) {
+    if (value !== undefined && key !== "__proto__") merged[key] = value;
+  }
+  return merged;
+}
+
+export async function validateBridgeConfig(directory: string, env: NodeJS.ProcessEnv): Promise<void> {
+  const effectiveEnv = await loadEffectiveEnv(directory, env);
+  const { config } = await loadBridgeConfig(effectiveEnv, directory);
+  parseMcpEnv(effectiveEnv);
+  new RoutineWebhookGateway(config.bots, effectiveEnv, { now: Date.now });
+}
+
 interface SupervisionOptions extends UpOptions {
   name: string;
   spawnTask: () => SupervisedChild;
@@ -119,6 +150,7 @@ interface SupervisionOptions extends UpOptions {
   healthIntervalMs?: number;
   restartOnCleanExit?: boolean;
   restartSignal?: StopSignal;
+  nonRetryableExitCodes?: ReadonlySet<number>;
 }
 
 export async function supervise(options: SupervisionOptions): Promise<number> {
@@ -222,6 +254,11 @@ export async function supervise(options: SupervisionOptions): Promise<number> {
 
       if (stopping || (!options.restartOnCleanExit && !healthRestart && code === 0 && signal === null)) return 0;
 
+      if (signal === null && code !== null && options.nonRetryableExitCodes?.has(code)) {
+        print(`${name} exited with a configuration error (code ${code}); not restarting. Finish setup and check .env or bots.config.json.`);
+        return code;
+      }
+
       if (now() - startedAt >= stableResetMs) attempt = 0;
       restarts += 1;
       if (maxRestarts !== undefined && restarts > maxRestarts) {
@@ -259,11 +296,23 @@ export async function runUp(options: UpOptions & Pick<SupervisionOptions, "stop"
   const print = options.print ?? ((line: string) => console.error(line));
   const build = options.build ?? defaultBuild;
   const spawnBridge = options.spawnBridge ?? defaultSpawnBridge;
+  const validateConfig = options.validateConfig ?? validateBridgeConfig;
+
+  try {
+    await validateConfig(root, env);
+  } catch (error) {
+    if (error instanceof ConfigurationError) {
+      print(formatConfigurationError(error));
+      return CONFIG_EXIT_CODE;
+    }
+    throw error;
+  }
 
   let entryPath: string;
   return supervise({
     ...options,
     name: "Bridge",
+    nonRetryableExitCodes: new Set([CONFIG_EXIT_CODE]),
     prepare: async () => { entryPath = await resolveBridgeEntry(root, packagedEntry, env, build, print); },
     spawnTask: () => spawnBridge(entryPath, root, env),
   });

@@ -8,7 +8,7 @@ For a local single-bot setup, create `.env` if you do not already have one:
 test -e .env || cp .env.example .env
 ```
 
-`.env.example` contains placeholder values (such as `replace-with-*` tokens and `https://example.invalid/routine`). Replace all required placeholders and remove unused placeholder entries before starting the bridge or running `init --update`, or let `node dist/main/cli.js init` create a fresh mode-600 `.env` directly.
+`.env.example` contains placeholder values (such as `replace-with-*` tokens and `https://example.invalid/routine`). Replace all required placeholders and remove unused placeholder entries before starting the bridge or running `init`, or let `node dist/main/cli.js init` create a fresh mode-600 `.env` directly.
 
 Set `DISCORD_BOT_TOKEN`, `ROUTINE_WEBHOOK_URL`, `ROUTINE_WEBHOOK_SECRET`, and `MCP_BEARER_TOKEN`. Set both `DISCORD_GUILD_ID` and `DISCORD_CHANNEL_ID` for guild mentions, or `DISCORD_DM_USER_ID` to allow a DM user. Set `DISCORD_CHANNEL_ID=*` to allow every channel in the selected guilds. The comma-separated plural forms `DISCORD_GUILD_IDS`, `DISCORD_CHANNEL_IDS`, and `DISCORD_DM_USER_IDS` take precedence over their singular forms. The channel list applies to each listed guild. Omitted allowlists deny access in environment-only mode. Use `bots.config.json` for guild-wide channel access. Set `DISCORD_REPLY_MODE=thread` to opt into thread replies. The default is `inline`.
 

@@ -86,7 +86,7 @@ Keep the bot token out of chat, command arguments, output, logs, and screenshots
   chmod 600 .env
   ```
 
-  If `.env` already has a `DISCORD_BOT_TOKEN` line, remove or replace that line first instead of appending a duplicate, or supply `DISCORD_BOT_TOKEN` via the environment when running `init --non-interactive --update`. Never print the variable or dump `.env`.
+  If `.env` already has a `DISCORD_BOT_TOKEN` line, remove or replace that line first instead of appending a duplicate. `init` reads the token from the existing `.env`, and a value defined there wins over a `DISCORD_BOT_TOKEN` exported in the environment. Never print the variable or dump `.env`.
 - **Private-terminal alternative (typed by the bridge owner):** On the bridge host, the bridge owner—not the agent, and never in chat—enters the token directly in their own private `bash` terminal so keystrokes are not echoed:
 
   ```sh
@@ -94,7 +94,7 @@ Keep the bot token out of chat, command arguments, output, logs, and screenshots
   read -rsp 'Discord bot token: ' T; printf 'DISCORD_BOT_TOKEN=%s\n' "$T" >> .env; unset T
   ```
 
-  Run `chmod 600 .env` if `.env` already existed. Because `.env` now exists, pass `--update` when running `init` next so it preserves the token and fills in the remaining settings.
+  Run `chmod 600 .env` if `.env` already existed. Run `init` next: it loads the existing `.env` automatically (no `--update` needed), keeps the token and fills in the remaining settings.
 
 ## 1. Create and install a Discord app manually
 
@@ -115,9 +115,9 @@ Keep the bot token out of chat, command arguments, output, logs, and screenshots
 
 Follow the [configuration reference](CONFIGURATION.md#2-configure-the-bridge).
 
-If you copy `.env.example` to `.env` instead of letting `init` create a fresh file, note that `.env.example` contains placeholder values (such as `replace-with-*` tokens and `https://example.invalid/routine`). Replace every required placeholder and remove unused placeholder entries before running `init --update` or starting the bridge.
+If you copy `.env.example` to `.env` instead of letting `init` create a fresh file, note that `.env.example` contains placeholder values (such as `replace-with-*` tokens and `https://example.invalid/routine`). Replace every required placeholder and remove unused placeholder entries before running `init` or starting the bridge.
 
-On shared hosts, inherited shell or host environment variables can affect setup and runtime commands; see [Troubleshooting](TROUBLESHOOTING.md#common-setup-issues).
+On shared hosts, exported shell or host environment variables do not override values defined in `.env` (or an explicit `--env-file PATH`): the env file wins, and keys it does not define still come from the inherited environment. Run `doctor` to see `[WARN]` lines naming any inherited bridge variables that differ from the env file or are set only in the inherited environment; see [Environment file precedence](CONFIGURATION.md#environment-file-precedence) and [Troubleshooting](TROUBLESHOOTING.md#common-setup-issues).
 
 ## 3. Configure the Grok Bot routine webhook
 

@@ -1,14 +1,12 @@
 import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
-import { readFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { clearTimeout, setTimeout } from "node:timers";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
-import { parseEnv } from "node:util";
 import { loadBridgeConfig } from "../../adapters/config/bridge-config.js";
 import { CONFIG_EXIT_CODE, ConfigurationError, formatConfigurationError } from "../../adapters/config/configuration-error.js";
-import { loadEnvOverlay, type EnvFileSpec } from "../../adapters/config/env-file.js";
+import { loadEnvOverlay, type EnvFileSpec, type EnvOverlayOptions } from "../../adapters/config/env-file.js";
 import { parseMcpEnv } from "../../adapters/config/mcp-config.js";
 import { RoutineWebhookGateway } from "../../adapters/webhook/routine-webhook-gateway.js";
 
@@ -40,7 +38,11 @@ export interface UpOptions {
   maxRestarts?: number;
   now?: () => number;
   print?: (line: string) => void;
-  validateConfig?: (directory: string, env: NodeJS.ProcessEnv) => Promise<void>;
+  validateConfig?: (
+    directory: string,
+    env: NodeJS.ProcessEnv,
+    envOptions?: Pick<EnvOverlayOptions, "envFile" | "envFiles">,
+  ) => Promise<void>;
   build?: (directory: string, env: NodeJS.ProcessEnv) => Promise<void>;
   spawnBridge?: (entryPath: string, directory: string, env: NodeJS.ProcessEnv) => SupervisedChild;
   wait?: (ms: number, signal: AbortSignal) => Promise<void>;
@@ -125,28 +127,23 @@ async function resolveBridgeEntry(
   return packagedEntry;
 }
 
-async function loadEffectiveEnv(directory: string, env: NodeJS.ProcessEnv): Promise<NodeJS.ProcessEnv> {
-  const envPath = join(directory, ".env");
-  let dotEnv: NodeJS.ProcessEnv = {};
-  try {
-    dotEnv = parseEnv(await readFile(envPath, "utf8"));
-  } catch (error) {
-    if (!(error instanceof Error && "code" in error && error.code === "ENOENT")) {
-      throw new ConfigurationError("Could not read .env. Check that the file is readable.");
-    }
-  }
-  const merged: NodeJS.ProcessEnv = { ...dotEnv };
-  for (const [key, value] of Object.entries(env)) {
-    if (value !== undefined && key !== "__proto__") merged[key] = value;
-  }
-  return merged;
-}
-
-export async function validateBridgeConfig(directory: string, env: NodeJS.ProcessEnv): Promise<void> {
-  const effectiveEnv = await loadEffectiveEnv(directory, env);
+export async function validateEffectiveBridgeConfig(directory: string, effectiveEnv: NodeJS.ProcessEnv): Promise<void> {
   const { config } = await loadBridgeConfig(effectiveEnv, directory);
   parseMcpEnv(effectiveEnv);
   new RoutineWebhookGateway(config.bots, effectiveEnv, { now: Date.now });
+}
+
+export async function validateBridgeConfig(
+  directory: string,
+  env: NodeJS.ProcessEnv,
+  options: Pick<EnvOverlayOptions, "envFile" | "envFiles"> = {},
+): Promise<void> {
+  const { env: effectiveEnv } = loadEnvOverlay(env, {
+    directory,
+    envFile: options.envFile,
+    envFiles: options.envFiles,
+  });
+  await validateEffectiveBridgeConfig(directory, effectiveEnv);
 }
 
 interface SupervisionOptions extends UpOptions {
@@ -301,20 +298,23 @@ export async function runUp(options: UpOptions & Pick<SupervisionOptions, "stop"
   const root = resolve(options.directory ?? ".");
   const packagedEntry = options.packagedEntryPath ?? fileURLToPath(new URL("../run.js", import.meta.url));
   const baseEnv = options.env ?? process.env;
-  const { env, loadedFiles, explicit } = loadEnvOverlay(baseEnv, {
-    directory: root,
-    envFile: options.envFile,
-    envFiles: options.envFiles,
-  });
-  const childEnvFileArgs = explicit ? loadedFiles.flatMap((filePath) => ["--env-file", filePath]) : [];
+  const envOptions = { envFile: options.envFile, envFiles: options.envFiles };
   const print = options.print ?? ((line: string) => console.error(line));
   const build = options.build ?? defaultBuild;
-  const spawnBridge = options.spawnBridge ?? ((entryPath: string, directory: string, bridgeEnv: NodeJS.ProcessEnv) =>
-    defaultSpawnBridge(entryPath, directory, bridgeEnv, childEnvFileArgs));
-  const validateConfig = options.validateConfig ?? validateBridgeConfig;
 
+  let env: NodeJS.ProcessEnv;
+  let loadedFiles: string[];
+  let explicit: boolean;
   try {
-    await validateConfig(root, env);
+    ({ env, loadedFiles, explicit } = loadEnvOverlay(baseEnv, {
+      directory: root,
+      ...envOptions,
+    }));
+    if (options.validateConfig) {
+      await options.validateConfig(root, env, envOptions);
+    } else {
+      await validateEffectiveBridgeConfig(root, env);
+    }
   } catch (error) {
     if (error instanceof ConfigurationError) {
       print(formatConfigurationError(error));
@@ -322,6 +322,10 @@ export async function runUp(options: UpOptions & Pick<SupervisionOptions, "stop"
     }
     throw error;
   }
+
+  const childEnvFileArgs = explicit ? loadedFiles.flatMap((filePath) => ["--env-file", filePath]) : [];
+  const spawnBridge = options.spawnBridge ?? ((entryPath: string, directory: string, bridgeEnv: NodeJS.ProcessEnv) =>
+    defaultSpawnBridge(entryPath, directory, bridgeEnv, childEnvFileArgs));
 
   let entryPath: string;
   return supervise({

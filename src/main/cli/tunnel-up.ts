@@ -6,7 +6,7 @@ import { CONFIG_EXIT_CODE, ConfigurationError, formatConfigurationError } from "
 import { loadEnvOverlay } from "../../adapters/config/env-file.js";
 import { parseMcpListenEnv } from "../../adapters/config/mcp-config.js";
 import { publicBaseUrl } from "./settings.js";
-import { runUp, supervise, validateBridgeConfig, type SupervisedChild, type UpOptions } from "./up.js";
+import { runUp, supervise, validateEffectiveBridgeConfig, type SupervisedChild, type UpOptions } from "./up.js";
 
 export type TunnelProvider = "ngrok" | "tailscale";
 
@@ -84,21 +84,35 @@ function quietSpawn(command: string, args: string[], cwd: string, env: NodeJS.Pr
 
 export async function runTunnelUp(provider: TunnelProvider, options: TunnelOptions = {}): Promise<number> {
   const directory = resolve(options.directory ?? ".");
-  const { env, loadedFiles, explicit } = loadEnvOverlay(options.env ?? process.env, {
-    directory,
-    envFile: options.envFile,
-    envFiles: options.envFiles,
-  });
+  const out = options.print ?? ((line: string) => console.error(line));
+  const envOptions = { envFile: options.envFile, envFiles: options.envFiles };
+  let env: NodeJS.ProcessEnv;
+  let loadedFiles: string[];
+  let explicit: boolean;
+  try {
+    ({ env, loadedFiles, explicit } = loadEnvOverlay(options.env ?? process.env, {
+      directory,
+      ...envOptions,
+    }));
+  } catch (error) {
+    if (error instanceof ConfigurationError) {
+      out(formatConfigurationError(error));
+      return CONFIG_EXIT_CODE;
+    }
+    throw error;
+  }
   const childEnvFileArgs = explicit ? loadedFiles.flatMap((filePath) => ["--env-file", filePath]) : [];
   const { args, target, publicUrl, tunnelEnv } = tunnelSettings(provider, env);
   const lockPath = options.lockPath ?? join(homedir(), ".grokbot-discord-bridge-tunnel.lock");
   const fetcher = options.fetcher ?? fetch;
   const spawnTunnel = options.spawnTunnel ?? quietSpawn;
-  const out = options.print ?? ((line: string) => console.error(line));
-  const validateConfig = options.validateConfig ?? validateBridgeConfig;
 
   try {
-    await validateConfig(directory, env);
+    if (options.validateConfig) {
+      await options.validateConfig(directory, env, envOptions);
+    } else {
+      await validateEffectiveBridgeConfig(directory, env);
+    }
   } catch (error) {
     if (error instanceof ConfigurationError) {
       out(formatConfigurationError(error));
